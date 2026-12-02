@@ -136,30 +136,43 @@ library LibRegistration {
         address[] storage assets = l.rewardAssets;
         uint256 assetCount = assets.length;
         for (uint256 i; i < assetCount; ++i) {
-            address asset = assets[i];
-            RewardBook storage book = l.books[asset];
-            LibRewards.settle(l, operatorId, asset, book, registration.weight);
-
-            OperatorAssetState storage state = l.operatorAssets[operatorId][asset];
-            uint256 amount = state.accrued;
-            uint256 remainderRay = state.settlementRemainderRay;
-            if (amount != 0 || remainderRay != 0) {
-                state.accrued = 0;
-                state.settlementRemainderRay = 0;
-                LibRewards.recordForfeiture(book, amount, remainderRay);
-                emit IRouterEvents.OperatorRewardsForfeited(operatorId, asset, amount, remainderRay);
-                if (LibRewards.distribute(l, asset, book, amount, remainderRay)) {
-                    emit IRouterEvents.ForfeitureRedistributed(
-                        asset, amount, remainderRay, l.totalWeight, book.indexRay
-                    );
-                }
-            }
-            state.checkpointRay = book.indexRay;
+            _forfeitAsset(l, operatorId, assets[i], registration.weight);
         }
 
         delete l.registrations[operatorId];
         emit IRouterEvents.OperatorRegistrationForfeited(
             operatorId, registration.owner, registration.nonce, registration.weight, l.totalWeight
         );
+    }
+
+    /// @dev Settles in memory: the whole entitlement is forfeited, so only zeros and the new checkpoint are written.
+    function _forfeitAsset(LibRouterStorage.Layout storage l, uint256 operatorId, address asset, uint256 weight)
+        private
+    {
+        RewardBook storage book = l.books[asset];
+        OperatorAssetState storage state = l.operatorAssets[operatorId][asset];
+        uint256 amount = state.accrued;
+        uint256 remainderRay = state.settlementRemainderRay;
+        bool storedNonzero = amount != 0 || remainderRay != 0;
+        uint256 checkpointRay = state.checkpointRay;
+        uint256 indexRay = book.indexRay;
+        if (indexRay != checkpointRay) {
+            uint256 newlyAccrued;
+            (newlyAccrued, remainderRay) = LibRewards.settlementDelta(weight, indexRay - checkpointRay, remainderRay);
+            amount += newlyAccrued;
+        }
+
+        if (amount != 0 || remainderRay != 0) {
+            if (storedNonzero) {
+                state.accrued = 0;
+                state.settlementRemainderRay = 0;
+            }
+            emit IRouterEvents.OperatorRewardsForfeited(operatorId, asset, amount, remainderRay);
+            if (LibRewards.distribute(l, asset, book, amount, remainderRay)) {
+                emit IRouterEvents.ForfeitureRedistributed(asset, amount, remainderRay, l.totalWeight, book.indexRay);
+            }
+            indexRay = book.indexRay;
+        }
+        if (indexRay != checkpointRay) state.checkpointRay = indexRay;
     }
 }

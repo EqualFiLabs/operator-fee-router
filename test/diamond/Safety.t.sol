@@ -51,10 +51,8 @@ contract SafetyTest is RouterFixture {
         vm.prank(alice);
         router.claimOperatorRewards(1, address(token), alice);
         assertTrue(token.succeeded());
-        (,,,, uint256 liability,,,,,,) = abi.decode(
-            token.result(),
-            (uint256, uint256, uint256, uint256, uint256, uint256, uint256, uint256, uint256, bool, bool)
-        );
+        (,,,, uint256 liability,,,,) =
+            abi.decode(token.result(), (uint256, uint256, uint256, uint256, uint256, uint128, uint128, bool, bool));
         assertEq(liability, 0);
     }
 

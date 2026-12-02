@@ -44,25 +44,27 @@ struct Registration {
 }
 
 /// @notice Per-asset reward accounting.
+/// @dev The held forfeiture never exceeds the liability (<= 2^96 - 1) and its remainder is below RAY (< 2^90), so
+/// both share one slot.
 struct RewardBook {
     uint256 indexRay;
     uint256 indexRemainder;
     uint256 totalAdded;
     uint256 totalClaimed;
     uint256 liability;
-    uint256 totalForfeited;
-    uint256 totalForfeitedRemainderRay;
-    uint256 heldForfeiture;
-    uint256 heldForfeitureRemainderRay;
+    uint128 heldForfeiture;
+    uint128 heldForfeitureRemainderRay;
     bool registered;
     bool depositsEnabled;
 }
 
 /// @notice Per-Operator, per-asset settlement state.
+/// @dev The remainder is below RAY (< 2^90) and accrued never exceeds the asset's liability (<= 2^96 - 1), so both
+/// share one slot.
 struct OperatorAssetState {
     uint256 checkpointRay;
-    uint256 settlementRemainderRay;
-    uint256 accrued;
+    uint128 settlementRemainderRay;
+    uint128 accrued;
 }
 
 library RouterConstants {

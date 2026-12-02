@@ -30,7 +30,6 @@ contract ValidityTest is RouterFixture {
         assertEq(router.totalEffectiveWeight(), 10_000);
         assertEq(uint8(router.registrationStatus(1)), uint8(RegistrationStatus.None));
         assertEq(router.rewardBook(address(token)).liability, 100 ether);
-        assertEq(router.rewardBook(address(token)).totalForfeited, 50 ether);
     }
 
     function test_StaleWeightDilutesUntilProcessedThenRedistributes() public {

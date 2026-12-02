@@ -302,9 +302,8 @@ status(id):
 forfeit(id, reg):
   totalWeight -= reg.weight
   for asset in rewardAssets:
-    settle(id, asset, reg.weight)
-    (amt, rem) = take accrued + settlementRemainderRay (zero both)
-    if amt|rem: book.totalForfeited += …; distribute(book, amt, rem)
+    (amt, rem) = accrued + settlement at reg.weight, computed in memory; zero stored accrued/remainder
+    if amt|rem: distribute(book, amt, rem)
     checkpointRay = book.indexRay      // after redistribution: id never shares in its own forfeit
   delete registrations[id]
 ```
@@ -397,16 +396,22 @@ struct RewardBook {
     uint256 totalAdded;
     uint256 totalClaimed;
     uint256 liability;
-    uint256 totalForfeited;
-    uint256 totalForfeitedRemainderRay;
-    uint256 heldForfeiture;
-    uint256 heldForfeitureRemainderRay;
+    uint128 heldForfeiture;                   // <= liability <= 2^96 - 1
+    uint128 heldForfeitureRemainderRay;       // < RAY
     bool registered;
     bool depositsEnabled;
 }
 
-struct OperatorAssetState { uint256 checkpointRay; uint256 settlementRemainderRay; uint256 accrued; }
+struct OperatorAssetState {
+    uint256 checkpointRay;
+    uint128 settlementRemainderRay;           // < RAY
+    uint128 accrued;                          // <= liability <= 2^96 - 1
+}
 ```
+
+V1's informational `totalForfeited` counters are not carried over: they feed no invariant, forfeiture events carry the
+same amounts, and they cost two storage writes per asset on every forfeiture. Forfeiture settles in memory and writes
+only zeros and the new checkpoint.
 
 Slots are computed with `keccak256(abi.encode(uint256(keccak256(id)) - 1)) & ~bytes32(uint256(0xff))`. A
 storage-layout test pins both slots and field offsets.
@@ -467,8 +472,20 @@ storage-layout test pins both slots and field offsets.
 - **A reward token stops honouring transfers.** Claims for that asset revert, while other assets are unaffected.
   Governance disables the token, then deregisters it, which expires its liability. Sync and forfeiture still iterate
   the asset but make no token calls.
-- **Gas.** Registration, upgrade and forfeiture cost O(registered assets). Tests record gas at 1, 4 and 64 assets, and
-  `MAX_OPERATOR_BATCH` (provisionally 32) is confirmed from those numbers. No transfer path is affected.
+- **Gas.** Registration, upgrade and forfeiture cost O(registered assets); deposits and claims do not. Measured with
+  cold storage:
+
+  | Operation | 1 asset | 4 assets | 64 assets |
+  |---|---|---|---|
+  | `registerOperator` | 130k | 211k | 1.82M |
+  | `syncOperator` (upgrade) | 131k | 288k | 3.43M |
+  | `syncOperator` (forfeit) | 104k | 241k | 2.98M |
+  | `claimOperatorRewards` | 148k | 148k | 148k |
+  | `addRewards` | 92k | 92k | 92k |
+
+  `MAX_OPERATOR_BATCH` is 32: a full batch fits comfortably at 4 assets (4.3M to register, 2.5M to forfeit). At the
+  64-asset cap a keeper sizes batches from the per-Operator cost (about 1.5M to register, 1.0M to forfeit within a
+  batch); the worst single-Operator call, registering over a stale registration, is 1.8M. No transfer path is affected.
 - **Asset Manager lookup on a non-AccessControl authority.** `hasRole` is wrapped in try/catch and fails closed.
 
 ## Testing Strategy

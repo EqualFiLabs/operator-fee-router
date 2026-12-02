@@ -39,10 +39,11 @@ library LibRewards {
 
         (uint256 newlyAccrued, uint256 remainderRay) =
             settlementDelta(weight, indexDeltaRay, state.settlementRemainderRay);
-        state.settlementRemainderRay = remainderRay;
+        uint256 accrued = state.accrued + newlyAccrued;
+        // Both fit: remainder < RAY and accrued <= liability <= MAX_OUTSTANDING_REWARD_UNITS.
+        state.settlementRemainderRay = uint128(remainderRay);
+        state.accrued = uint128(accrued);
         if (newlyAccrued != 0) {
-            uint256 accrued = state.accrued + newlyAccrued;
-            state.accrued = accrued;
             emit IRouterEvents.OperatorRewardsSettled(operatorId, asset, newlyAccrued, accrued, remainderRay);
         }
     }
@@ -88,8 +89,9 @@ library LibRewards {
 
         if (denominator == 0) {
             (heldAmount, heldRemainderRay) = addScaled(heldAmount, heldRemainderRay, amount, remainderRay);
-            book.heldForfeiture = heldAmount;
-            book.heldForfeitureRemainderRay = heldRemainderRay;
+            // Held value is part of the liability, and the remainder is normalized below RAY.
+            book.heldForfeiture = uint128(heldAmount);
+            book.heldForfeitureRemainderRay = uint128(heldRemainderRay);
             emit IRouterEvents.ForfeitureHeld(asset, amount, remainderRay, heldAmount, heldRemainderRay);
             return false;
         }
@@ -106,11 +108,6 @@ library LibRewards {
         book.indexRay += delta;
         book.indexRemainder = indexRemainder;
         return true;
-    }
-
-    function recordForfeiture(RewardBook storage book, uint256 amount, uint256 remainderRay) internal {
-        (book.totalForfeited, book.totalForfeitedRemainderRay) =
-            addScaled(book.totalForfeited, book.totalForfeitedRemainderRay, amount, remainderRay);
     }
 
     /// @notice Adds two (whole, RAY-fraction) pairs whose fractions are each below RAY.
