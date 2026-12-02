@@ -7,7 +7,8 @@ import {RouterFixture} from "./Fixture.sol";
 /// @dev Cold-storage gas for the per-asset paths. Registration, upgrade and forfeiture scale with the asset count;
 /// deposits and transfers do not touch registrations at all.
 contract GasTest is RouterFixture {
-    /// @dev Robinhood Chain (Arbitrum Orbit) caps a transaction at 32M gas; keep a full batch well inside it.
+    /// @dev Budget assumption: Arbitrum-based chains commonly cap a transaction at 32M gas. Keep a full batch well
+    /// inside it.
     uint256 internal constant TX_BUDGET = 32_000_000;
 
     MockERC20[] internal tokens;

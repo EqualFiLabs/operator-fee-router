@@ -18,6 +18,11 @@ import {LibRouterStorage} from "./LibRouterStorage.sol";
 
 /// @notice Lazy registration validity against live Statics state, and registration transitions.
 library LibRegistration {
+    /// @dev A Statics transfer-view read costs about 10k gas. The cap turns a gas-exhausting view into an unavailable
+    /// one, so claims fall back to the owner and multiplier checks instead of failing. Starving the read below its
+    /// real cost would leave the caller too little gas to finish (EIP-150), so the cap cannot be used to skip it.
+    uint256 internal constant STATICS_VIEW_GAS = 100_000;
+
     // ---------------------------------------------------------------------
     // Live reads
     // ---------------------------------------------------------------------
@@ -28,8 +33,9 @@ library LibRegistration {
         view
         returns (bool ok, uint64 nonce, uint64 lastTransferAt)
     {
-        (bool success, bytes memory result) =
-            l.staticsDiamond.staticcall(abi.encodeCall(IStaticsTransferSource.genesisTransferState, (operatorId)));
+        (bool success, bytes memory result) = l.staticsDiamond.staticcall{gas: STATICS_VIEW_GAS}(
+            abi.encodeCall(IStaticsTransferSource.genesisTransferState, (operatorId))
+        );
         if (!success || result.length != 64) return (false, 0, 0);
         (uint256 rawNonce, uint256 rawLastTransferAt) = abi.decode(result, (uint256, uint256));
         if (rawNonce > type(uint64).max || rawLastTransferAt > type(uint64).max) return (false, 0, 0);
@@ -38,8 +44,9 @@ library LibRegistration {
 
     /// @notice Reads Tracking Start. Returns `ok == false` on revert or malformed data.
     function readTrackingStart(LibRouterStorage.Layout storage l) internal view returns (bool ok, uint64 startedAt) {
-        (bool success, bytes memory result) =
-            l.staticsDiamond.staticcall(abi.encodeCall(IStaticsTransferSource.genesisTransferTrackingStartedAt, ()));
+        (bool success, bytes memory result) = l.staticsDiamond.staticcall{gas: STATICS_VIEW_GAS}(
+            abi.encodeCall(IStaticsTransferSource.genesisTransferTrackingStartedAt, ())
+        );
         if (!success || result.length != 32) return (false, 0);
         uint256 raw = abi.decode(result, (uint256));
         if (raw > type(uint64).max) return (false, 0);

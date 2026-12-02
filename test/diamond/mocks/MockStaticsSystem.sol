@@ -104,7 +104,8 @@ contract MockStaticsDiamond is IMockTransitionConsumer {
     enum Mode {
         Normal,
         Revert,
-        Malformed
+        Malformed,
+        BurnGas
     }
 
     address public immutable genesisCollection;
@@ -157,6 +158,9 @@ contract MockStaticsDiamond is IMockTransitionConsumer {
     function _failureMode() private view {
         Mode current = mode;
         if (current == Mode.Revert) revert("tracking down");
+        if (current == Mode.BurnGas) {
+            while (true) {}
+        }
         if (current == Mode.Malformed) {
             assembly ("memory-safe") {
                 mstore(0, 1)

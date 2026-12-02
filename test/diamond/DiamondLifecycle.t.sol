@@ -272,3 +272,26 @@ contract DiamondLifecycleTest is RouterFixture {
         }
     }
 }
+
+/// @dev Fails when a function is added to the public interface without being routed to a facet.
+contract SelectorCoverageTest is RouterFixture {
+    function test_EveryInterfaceFunctionIsRouted() public view {
+        string memory artifact = vm.readFile(
+            string.concat(vm.projectRoot(), "/out/IOperatorFeeRouterDiamond.sol/IOperatorFeeRouterDiamond.json")
+        );
+        string[] memory signatures = vm.parseJsonKeys(artifact, ".methodIdentifiers");
+        assertEq(signatures.length, 61);
+        uint256 routed;
+        for (uint256 i; i < signatures.length; ++i) {
+            bytes4 selector = bytes4(keccak256(bytes(signatures[i])));
+            assertTrue(router.facetAddress(selector) != address(0), signatures[i]);
+            ++routed;
+        }
+        uint256 installed;
+        address[] memory facetList = router.facetAddresses();
+        for (uint256 i; i < facetList.length; ++i) {
+            installed += router.facetFunctionSelectors(facetList[i]).length;
+        }
+        assertEq(installed, routed, "no selector is routed outside the interface");
+    }
+}

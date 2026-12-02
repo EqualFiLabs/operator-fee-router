@@ -30,6 +30,11 @@ contract DegradedTrackingTest is RouterFixture {
         _assertDegraded();
     }
 
+    function test_GasExhaustingViewIsTreatedAsUnavailable() public {
+        statics.setMode(MockStaticsDiamond.Mode.BurnGas);
+        _assertDegraded();
+    }
+
     function test_ConsumerSwitchStopsRegistrationButNotClaims() public {
         registry.setActiveConsumer(address(0));
         assertFalse(router.transferTrackingAvailable());
