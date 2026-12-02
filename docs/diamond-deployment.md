@@ -1,0 +1,89 @@
+# Operator Fee Router Diamond deployment
+
+This runbook deploys the Router Diamond on Robinhood Chain (chain ID 4663) with the existing 24-hour router timelock
+as its authority. Each step gates the next. Stop at the first failure.
+
+## Prerequisites
+
+- Statics transfer tracking is live: the Statics Diamond exposes `genesisTransferState` and
+  `genesisTransferTrackingStartedAt`, tracking has started, and the Statics Diamond is the activation registry's
+  active consumer. The Statics Diamond must not call the router.
+- The release commit is clean and tagged, and its CI run is green.
+- `ROBINHOOD_MAINNET` is loaded from the private RPC configuration in the same shell. Never print it.
+- An encrypted Foundry account whose public address is `OPERATOR_ROUTER_DEPLOYER`. The scripts read only public
+  addresses.
+
+## 1. Build and check metadata
+
+```bash
+forge build --force
+bash scripts/check-metadata.sh
+```
+
+The check must report nine artifacts with an IPFS metadata hash. A missing or disabled metadata hash is a deployment
+blocker: fix the configuration and rebuild. Confirm that no profile, environment variable or CLI flag overrides
+`bytecode_hash = "ipfs"` or `cbor_metadata = true`.
+
+## 2. Retain verification inputs
+
+For each of the nine contracts (the Diamond, the initializer and the seven facets), generate and keep the Standard JSON
+input with `forge verify-contract --show-standard-json-input`. Record the compiler version (0.8.38+commit.1835d247),
+EVM target, optimizer settings and release commit with them. Confirm that compiling each Standard JSON input
+reproduces the release artifact's bytecode before broadcasting.
+
+## 3. Rehearse on a fork
+
+Run the deployment script against a local fork of the pinned mainnet state, with the Statics transfer-tracking
+release applied on that fork. Then register a matured Operator, add a test reward, transfer the Operator and confirm
+that the registration is forfeited. The env-gated fork tests in `test/diamond/fork/` cover the same flow against the
+live collection, registry and vault.
+
+## 4. Simulate, then broadcast
+
+```bash
+export OPERATOR_ROUTER_DEPLOYER="<deployer-public-address>"
+export STATICS_DIAMOND="<statics-diamond-address>"
+forge script script/DeployOperatorFeeRouterDiamond.s.sol:DeployOperatorFeeRouterDiamond \
+  --account "<encrypted-account-name>" --sender "$OPERATOR_ROUTER_DEPLOYER" \
+  --rpc-url "$ROBINHOOD_MAINNET"
+```
+
+The script refuses any chain but 4663 and any authority other than the recorded router timelock with its 24-hour
+delay. It reads the deployment back through the Diamond (facet set, every selector, authority, dependencies, maturity
+delay, an empty asset list) before writing `deployments/4663/operator-fee-router-diamond.candidate.json`. A candidate
+is not deployment evidence. Add `--broadcast` once the simulation is clean.
+
+## 5. Publish the final manifest
+
+```bash
+python3 -I script/finalize-diamond-deployment.py "<diamond-deployment-transaction-hash>"
+```
+
+The finalizer reads the network and checks the receipt, the Diamond address, all nine runtime code hashes, the
+installed facet set, every facet's selectors, the authority, the absence of a pending authority, the unfinalized
+state, the maturity delay and the dependencies. Only then does it write `deployments/4663/operator-fee-router-diamond.json`.
+A failed check leaves any previous manifest untouched.
+
+## 6. Verify every contract
+
+Verify all nine contracts on Robinhood Blockscout with `forge verify-contract --chain-id 4663 --verifier blockscout
+--verifier-url https://robinhoodchain.blockscout.com/api/`. Each one must be a full match; a partial match does not
+pass this gate. Do not register a reward asset, fund the router or point a contributor at it before every contract is
+fully verified.
+
+## 7. Configure and open
+
+1. A timelock proposer registers the reward assets (for example USDG and WETH).
+2. At least one Operator owner registers a matured Operator, so `totalEffectiveWeight()` is nonzero.
+3. Repoint Bonanza and Rooms to the Diamond through their own governance. Bonanza's BONANZA reward asset also needs
+   the router approved as a BONANZA consumer.
+
+## 8. Finalize
+
+`finalize()` is irreversible and is scheduled through the 24-hour timelock. Finalize only when:
+
+- the release has run in production long enough to trust it, with no pending fix;
+- the Statics consumer arrangement is settled, because dependency addresses cannot change afterwards;
+- formal and invariant results for the deployed commit are recorded.
+
+After finalization the timelock keeps asset management, surplus recovery, the maturity delay and authority handover.
