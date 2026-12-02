@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: BUSL-1.1
+pragma solidity 0.8.38;
+
+import {IOperators} from "../interfaces/IOperators.sol";
+import {LibExactTransfer} from "../libraries/LibExactTransfer.sol";
+import {LibRegistration} from "../libraries/LibRegistration.sol";
+import {LibRewards} from "../libraries/LibRewards.sol";
+import {LibRouterStorage} from "../libraries/LibRouterStorage.sol";
+import {
+    OperatorAssetState,
+    Registration,
+    RegistrationStatus,
+    RewardBook,
+    RouterConstants,
+    SyncResult
+} from "../shared/RouterTypes.sol";
+import {RouterModifiers} from "./RouterModifiers.sol";
+
+/// @notice Owner registration, permissionless synchronization and claims.
+contract OperatorFacet is IOperators, RouterModifiers {
+    function registerOperator(uint256 operatorId) external nonReentrant {
+        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        _register(l, operatorId, _requireTracking(l));
+    }
+
+    function registerOperators(uint256[] calldata operatorIds) external nonReentrant {
+        _requireBatch(operatorIds.length);
+        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        uint64 trackingStartedAt = _requireTracking(l);
+        for (uint256 i; i < operatorIds.length; ++i) {
+            _register(l, operatorIds[i], trackingStartedAt);
+        }
+    }
+
+    function syncOperator(uint256 operatorId) external nonReentrant returns (SyncResult) {
+        return _sync(LibRouterStorage.layout(), operatorId);
+    }
+
+    function syncOperators(uint256[] calldata operatorIds) external nonReentrant returns (SyncResult[] memory results) {
+        _requireBatch(operatorIds.length);
+        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        results = new SyncResult[](operatorIds.length);
+        for (uint256 i; i < operatorIds.length; ++i) {
+            results[i] = _sync(l, operatorIds[i]);
+        }
+    }
+
+    /// @notice Claims one asset. A stale registration is forfeited instead, and the call returns zero.
+    function claimOperatorRewards(uint256 operatorId, address asset, address receiver)
+        external
+        nonReentrant
+        returns (uint256 amount)
+    {
+        _validateReceiver(receiver);
+        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        RewardBook storage book = LibRewards.registeredBook(l, asset);
+        if (!_syncOwned(l, operatorId)) return 0;
+
+        amount = _take(l, operatorId, asset, book, receiver);
+        if (amount == 0) revert NoRewards();
+        book.totalClaimed += amount;
+        book.liability -= amount;
+        LibExactTransfer.pushExact(asset, receiver, amount);
+    }
+
+    /// @notice Claims several assets for several Operators, with one transfer per asset. Stale entries are forfeited
+    /// and skipped; the caller must own every valid entry.
+    function claimOperatorRewardsBatch(uint256[] calldata operatorIds, address[] calldata assets, address receiver)
+        external
+        nonReentrant
+        returns (uint256[] memory amounts)
+    {
+        _validateReceiver(receiver);
+        _requireBatch(operatorIds.length);
+        uint256 assetCount = assets.length;
+        if (assetCount == 0 || assetCount > RouterConstants.MAX_REWARD_ASSETS) revert InvalidBatchSize(assetCount);
+        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        for (uint256 j; j < assetCount; ++j) {
+            LibRewards.registeredBook(l, assets[j]);
+        }
+
+        amounts = new uint256[](assetCount);
+        for (uint256 i; i < operatorIds.length; ++i) {
+            uint256 operatorId = operatorIds[i];
+            if (!_syncOwned(l, operatorId)) continue;
+            for (uint256 j; j < assetCount; ++j) {
+                address asset = assets[j];
+                amounts[j] += _take(l, operatorId, asset, l.books[asset], receiver);
+            }
+        }
+
+        for (uint256 j; j < assetCount; ++j) {
+            uint256 amount = amounts[j];
+            if (amount == 0) continue;
+            RewardBook storage book = l.books[assets[j]];
+            book.totalClaimed += amount;
+            book.liability -= amount;
+        }
+        for (uint256 j; j < assetCount; ++j) {
+            if (amounts[j] != 0) LibExactTransfer.pushExact(assets[j], receiver, amounts[j]);
+        }
+    }
+
+    function _register(LibRouterStorage.Layout storage l, uint256 operatorId, uint64 trackingStartedAt) private {
+        (bool ok, uint64 nonce, uint64 lastTransferAt) = LibRegistration.readTransferState(l, operatorId);
+        if (!ok) revert TransferTrackingUnavailable();
+
+        address owner = LibRegistration.readOwner(l, operatorId);
+        if (msg.sender != owner) revert NotOperatorOwner(operatorId, msg.sender, owner);
+        if (owner == l.operatorVault) revert VaultCannotRegister(operatorId);
+
+        uint64 eligible = LibRegistration.eligibleAt(l, trackingStartedAt, lastTransferAt);
+        if (block.timestamp < eligible) revert OperatorNotMature(operatorId, eligible);
+
+        Registration memory existing = l.registrations[operatorId];
+        if (existing.weight != 0) {
+            (RegistrationStatus current,) = LibRegistration.status(l, operatorId, existing);
+            if (current == RegistrationStatus.Valid) revert AlreadyRegistered(operatorId);
+            LibRegistration.forfeit(l, operatorId, existing);
+        }
+
+        LibRegistration.register(l, operatorId, owner, nonce, LibRegistration.readMultiplier(l, operatorId));
+    }
+
+    function _sync(LibRouterStorage.Layout storage l, uint256 operatorId) private returns (SyncResult) {
+        Registration memory registration = l.registrations[operatorId];
+        (RegistrationStatus current, uint16 liveMultiplierBps) = LibRegistration.status(l, operatorId, registration);
+        if (current == RegistrationStatus.None) return SyncResult.NotRegistered;
+        if (current == RegistrationStatus.Stale) {
+            LibRegistration.forfeit(l, operatorId, registration);
+            return SyncResult.Forfeited;
+        }
+        if (liveMultiplierBps > registration.weight) {
+            LibRegistration.upgrade(l, operatorId, liveMultiplierBps);
+            return SyncResult.Upgraded;
+        }
+        return SyncResult.Unchanged;
+    }
+
+    /// @return claimable True when the registration is valid and owned by the caller; false when it was forfeited.
+    function _syncOwned(LibRouterStorage.Layout storage l, uint256 operatorId) private returns (bool claimable) {
+        SyncResult result = _sync(l, operatorId);
+        if (result == SyncResult.NotRegistered) revert NotRegistered(operatorId);
+        if (result == SyncResult.Forfeited) return false;
+        address owner = l.registrations[operatorId].owner;
+        if (msg.sender != owner) revert NotOperatorOwner(operatorId, msg.sender, owner);
+        return true;
+    }
+
+    function _take(
+        LibRouterStorage.Layout storage l,
+        uint256 operatorId,
+        address asset,
+        RewardBook storage book,
+        address receiver
+    ) private returns (uint256 amount) {
+        LibRewards.settle(l, operatorId, asset, book, l.registrations[operatorId].weight);
+        OperatorAssetState storage state = l.operatorAssets[operatorId][asset];
+        amount = state.accrued;
+        if (amount == 0) return 0;
+        state.accrued = 0;
+        emit OperatorRewardsClaimed(operatorId, msg.sender, asset, receiver, amount);
+    }
+
+    function _requireTracking(LibRouterStorage.Layout storage l) private view returns (uint64 trackingStartedAt) {
+        bool active;
+        (active, trackingStartedAt) = LibRegistration.trackingActive(l);
+        if (!active) revert TransferTrackingUnavailable();
+    }
+
+    function _requireBatch(uint256 size) private pure {
+        if (size == 0 || size > RouterConstants.MAX_OPERATOR_BATCH) revert InvalidBatchSize(size);
+    }
+
+    function _validateReceiver(address receiver) private view {
+        if (receiver == address(0) || receiver == address(this)) revert InvalidReceiver(receiver);
+    }
+}
