@@ -80,6 +80,22 @@ contract RouterDiamondCertoraHarness is
     function formalCutsDisabled() external view returns (bool) {
         return LibDiamond.cutsDisabled();
     }
+
+    /// @dev True when every listed asset is registered, not expired and listed once. Lists longer than the bounded
+    /// model (three assets) are outside the proof and report true.
+    function formalAssetListLive() external view returns (bool) {
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
+        uint256 count = l.rewardAssets.length;
+        if (count > 3) return true;
+        for (uint256 i; i < count; ++i) {
+            address asset = l.rewardAssets[i];
+            if (!l.books[asset].registered || l.deregistered[asset]) return false;
+            for (uint256 j = i + 1; j < count; ++j) {
+                if (l.rewardAssets[j] == asset) return false;
+            }
+        }
+        return true;
+    }
 }
 
 /// @notice Exposes the settlement and remainder arithmetic for isolated proofs.

@@ -15,6 +15,7 @@ methods {
     function formalNonce(uint256) external returns (uint64) envfree;
     function formalWeight(uint256) external returns (uint16) envfree;
     function formalCutsDisabled() external returns (bool) envfree;
+    function formalAssetListLive() external returns (bool) envfree;
     function rewardA() external returns (address) envfree;
     function expiredRewards(address) external returns (uint256) envfree;
     function isRewardAsset(address) external returns (bool) envfree;
@@ -67,6 +68,18 @@ definition isBatch(method f) returns bool =
         || f.selector == sig:syncOperators(uint256[]).selector
         || f.selector == sig:claimOperatorRewardsBatch(uint256[], address[], address).selector;
 
+/// The settlement list holds only live assets, each once. Forfeiture and registration iterate this list, so an
+/// expired asset can never receive new value.
+invariant assetListIsLive()
+    formalAssetListLive()
+    filtered { f -> !isBatch(f) }
+    {
+        preserved with (env e) {
+            require !formalReentrancyEntered();
+            require rewardAssetCount() <= 2;
+        }
+    }
+
 /// Exact lifecycle accounting per asset: liability is what was added minus what was claimed or expired, and an
 /// expired asset owes nothing and holds no forfeiture.
 invariant conservation(address asset)
@@ -80,6 +93,7 @@ invariant conservation(address asset)
         preserved with (env e) {
             require !formalReentrancyEntered();
             require rewardAssetCount() <= 2;
+            requireInvariant assetListIsLive();
         }
     }
 
@@ -161,7 +175,10 @@ rule onlyAuthorityChangesConfiguration(method f) filtered { f -> !f.isView && !i
     assert authority() != authorityBefore => e.msg.sender == authorityBefore || e.msg.sender == pendingBefore;
 }
 
-rule finalizationIsPermanent(method f) filtered { f -> !f.isView && !isBatch(f) } {
+// finalize() on a finalized router always reverts (proved by Halmos), so it is excluded to keep the rule non-vacuous.
+rule finalizationIsPermanent(method f)
+    filtered { f -> !f.isView && !isBatch(f) && f.selector != sig:finalize().selector }
+{
     env e;
     calldataarg args;
     require !formalReentrancyEntered();
