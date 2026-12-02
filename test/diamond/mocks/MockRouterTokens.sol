@@ -21,7 +21,7 @@ contract MockReentrantOutToken is MockERC20 {
     bytes public data;
     bool public attempted;
     bool public succeeded;
-    bytes public revertData;
+    bytes public result;
 
     constructor() MockERC20("Reentrant Out", "ROUT") {}
 
@@ -31,12 +31,12 @@ contract MockReentrantOutToken is MockERC20 {
     }
 
     function transfer(address to, uint256 value) public override returns (bool) {
-        bool result = super.transfer(to, value);
+        bool transferred = super.transfer(to, value);
         if (target != address(0)) {
             attempted = true;
-            (succeeded, revertData) = target.call(data);
+            (succeeded, result) = target.call(data);
         }
-        return result;
+        return transferred;
     }
 }
 

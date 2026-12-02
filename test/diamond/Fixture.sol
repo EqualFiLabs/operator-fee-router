@@ -146,11 +146,16 @@ abstract contract RouterFixture is Test {
     }
 
     function _deposit(MockERC20 token, uint256 amount) internal {
-        token.mint(contributor, amount);
-        vm.startPrank(contributor);
-        token.approve(address(router), amount);
+        _fund(token, amount);
+        vm.prank(contributor);
         router.addRewards(address(token), amount);
-        vm.stopPrank();
+    }
+
+    /// @dev Mints and approves without depositing, so a test can expect events from the deposit call alone.
+    function _fund(MockERC20 token, uint256 amount) internal {
+        token.mint(contributor, amount);
+        vm.prank(contributor);
+        token.approve(address(router), amount);
     }
 
     function _claim(uint256 id, MockERC20 token, address owner) internal returns (uint256) {
