@@ -225,7 +225,8 @@ contract RouterDiamondHalmosTest is Test {
         vm.prank(ALICE);
         uint256 paid = router.claimOperatorRewards(ID, address(token), ALICE);
         assert(paid == pending);
-        assert(paid == 1_000 ether);
+        // Weight 11,000 does not divide the deposit exactly; index rounding leaves one unit of dust.
+        assert(paid <= 1_000 ether && paid >= 1_000 ether - 1);
         assert(token.balanceOf(ALICE) == paid);
     }
 
