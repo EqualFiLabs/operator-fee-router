@@ -1,0 +1,237 @@
+# Implementation Plan: Operator Fee Router Diamond
+
+## Overview
+
+The router is built bottom-up, starting from storage and the Diamond core, then the initializer, reward accounting,
+registration and validity, and claims and views. Gas checks, invariants, fork tests, formal verification, deployment
+tooling and a release-candidate review follow.
+
+New code goes under `src/diamond/` and `test/diamond/`. The V1 sources and tests stay as they are. The existing CI
+already runs `forge build --sizes`, the security-profile tests and Halmos, so new suites join those jobs automatically.
+
+Each top-level group is one or two commits.
+
+## Tasks
+
+- [ ] 1. Build configuration and interfaces
+  - [ ] 1.1 Embed metadata in every build
+    - Details:
+      - Modify `foundry.toml`: set `bytecode_hash = "ipfs"` and add `cbor_metadata = true`.
+      - New `scripts/check-metadata.sh`: fails if any release artifact's deployed bytecode lacks the CBOR trailer with
+        an `ipfs` entry.
+    - _Requirements: 19.1, 19.2_
+  - [ ] 1.2 Interfaces (new, under `src/diamond/interfaces/`)
+    - Details:
+      - `IDiamondCut` and `IDiamondLoupe`.
+      - `IStaticsTransferSource`: the four Statics views.
+      - `IActivationRegistryReader`: `genesisCollection`, `multiplierBps`, `activeConsumer`.
+      - `IOperatorFeeRouterDiamond`: the combined surface, with enums, events and errors.
+      - Reuse `src/interfaces/IOperatorCollection.sol` unchanged.
+    - _Requirements: 1.1, 15.1, 15.3, 16.1, 18.1_
+  - [ ] 1.3 Shared types (new `src/diamond/shared/RouterTypes.sol`)
+    - Details: `FacetCut`, `Facet`, `Registration`, `RewardBook`, `OperatorAssetState`, `RegistrationStatus`,
+      `SyncResult`, plus constants.
+    - _Requirements: 4.3, 5.5, 9.2, 13.2_
+
+- [ ] 2. Diamond core and governance
+  - [ ] 2.1 `LibRouterStorage` and the `LibDiamond` storage layout
+    - Details:
+      - Two ERC-7201 namespaces, with slots computed as constants.
+      - New `test/diamond/StorageLayout.t.sol` pins the slots and field offsets.
+    - _Requirements: 1.2_
+  - [ ] 2.2 `LibDiamond` cut logic
+    - Details: add, replace and remove selectors; the init `delegatecall`; the `cutsDisabled` latch; authority and
+      pending authority; the ERC-165 map.
+    - _Requirements: 1.1, 1.3, 1.4, 2.2_
+  - [ ] 2.3 `OperatorFeeRouterDiamond`
+    - Details:
+      - The constructor applies the cuts and runs the init.
+      - `fallback` dispatches to facets and rejects ETH.
+      - `receive` reverts.
+    - _Requirements: 1.1, 12.3_
+  - [ ] 2.4 `DiamondCutFacet` and `DiamondLoupeFacet`
+    - _Requirements: 1.1, 1.3, 1.4, 2.2_
+  - [ ] 2.5 `LibGuard`
+    - Details: the shared reentrancy status, `enforceAuthority`, and `enforceAssetManager`, which calls the
+      proposer-role check inside try/catch and fails closed.
+    - _Requirements: 4.1, 4.4, 17.1_
+  - [ ] 2.6 `GovernanceFacet`
+    - Details:
+      - Two-step authority handover.
+      - `renounceAuthority`, allowed only once the router is finalized.
+      - `finalize` and `finalized`.
+      - `setMaturityDelay`, bounded to 1 hour–14 days.
+    - _Requirements: 1.5, 2.1–2.7, 13.2, 13.3_
+  - [ ] 2.7 `test/diamond/DiamondLifecycle.t.sol`
+    - Details:
+      - Constructor cut, loupe and ERC-165.
+      - Cuts restricted to the authority.
+      - After finalize, every cut reverts; `finalize()` changes nothing else.
+      - Handover and renounce gating.
+    - _Requirements: 1.1–1.5, 2.1–2.7 (Properties 8, 9)_
+
+- [ ] 3. Initializer and test fixture
+  - [ ] 3.1 `src/diamond/init/OperatorFeeRouterInit.sol`
+    - Details: every Req 3 check, including that the Statics recovery vault equals the collection vault. Sets the
+      6-hour maturity, the reentrancy status and the ERC-165 IDs.
+    - _Requirements: 3.1–3.8, 13.1, 15.2_
+  - [ ] 3.2 Selector registry (new `src/diamond/libraries/RouterSelectors.sol`)
+    - Details: the single source of each facet's selectors, used by the fixture, the deploy script and the loupe tests.
+    - _Requirements: 1.1, 19.3_
+  - [ ] 3.3 Fixture and mocks
+    - Details:
+      - New `test/diamond/Fixture.sol`.
+      - New `test/diamond/mocks/MockStaticsSystem.sol`:
+        - a collection with the transfer hook;
+        - a registry with tiers, `activeConsumer` and a reset on transfer;
+        - a transfer source that mirrors Statics nonce and `lastTransferAt` tracking, with switchable revert and
+          malformed-return modes.
+      - Reuse `test/mocks/MockTokens.sol`. Add reentrant, rebasing, false-returning and 19-decimal tokens under
+        `test/diamond/mocks/`.
+    - _Requirements: 14, 17.3, 18.2_
+  - [ ] 3.4 `test/diamond/Initialization.t.sol`
+    - Details: each initialization revert, plus a re-init attempt through a later cut.
+    - _Requirements: 3.1–3.8 (Property 10)_
+
+- [ ] 4. Checkpoint: `forge fmt --check`, `forge build --sizes` (every facet under 24 KB) and the diamond tests pass.
+  Ask if questions come up.
+
+- [ ] 5. Reward accounting
+  - [ ] 5.1 `LibExactTransfer`
+    - Details: `pullExact` and `pushExact` with V1's balance-delta checks.
+    - _Requirements: 5.4, 10.6, 17.3_
+  - [ ] 5.2 `LibRewards`
+    - Details:
+      - `settle`, `settleAll`, and `settlementDelta` (a copy of V1's).
+      - `distribute`: merges the held forfeiture, normalizes the remainder, then either holds the amount or raises the
+        index through `LibIndexMath`.
+      - Forfeiture totals.
+    - _Requirements: 5.6, 8.2, 8.3, 11.3_
+  - [ ] 5.3 `RewardAssetFacet`
+    - Details: register, enable and deregister assets; recover surplus; asset views. Cap of 64, swap-and-pop removal.
+    - _Requirements: 4.1–4.6, 12.1, 12.2_
+  - [ ] 5.4 `RewardDepositFacet`
+    - Details: `addRewards`, `redistributeHeldForfeiture`, `bootstrapFinalized`, `totalEffectiveWeight`.
+    - _Requirements: 5.1–5.7, 8.6, 15.1, 15.2_
+  - [ ] 5.5 Tests
+    - Details:
+      - `RewardAssets.t.sol`.
+      - `Deposits.t.sol`.
+      - A differential fuzz checking that `LibRewards.settlementDelta` matches V1 through the existing V1 harness.
+    - _Requirements: 4, 5, 11, 12 (Properties 1, 2, 11, 12, 14)_
+
+- [ ] 6. Registration and validity
+  - [ ] 6.1 `LibRegistration` reads
+    - Details:
+      - `readTransferState`: a low-level `staticcall` that accepts exactly 64 bytes of return data.
+      - `trackingAvailable`.
+      - A bounded multiplier read.
+      - `status`.
+    - _Requirements: 7.1, 9.2, 14.1, 14.2, 18.1_
+  - [ ] 6.2 `LibRegistration` transitions
+    - Details: `register`, `upgrade`, `forfeit`.
+    - _Requirements: 6.5–6.7, 8.1–8.5, 9.1, 9.3_
+  - [ ] 6.3 `OperatorFacet`, registration and sync
+    - Details: `registerOperator(s)` and `syncOperator(s)`, with `MAX_OPERATOR_BATCH`.
+    - _Requirements: 6.1–6.8, 7.2–7.4_
+  - [ ] 6.4 Tests
+    - Details:
+      - `Registration.t.sol`: owner only (approvals rejected), vault, maturity edges, delay change, batch limit.
+      - `Validity.t.sol`: sale, round trip, round trip with the view down, `recoverToVault`, tier upgrade, multiplier
+        drop, keeper batch.
+      - `DegradedTracking.t.sol`.
+    - _Requirements: 6, 7, 8, 9, 13.3, 14 (Properties 4, 6, 7, 13, 15, 16)_
+
+- [ ] 7. Claims and views
+  - [ ] 7.1 Claims
+    - Details: `claimOperatorRewards` and `claimOperatorRewardsBatch` (one exact transfer per asset).
+    - _Requirements: 10.1–10.6_
+  - [ ] 7.2 `RouterViewFacet`
+    - Details: registration views, `eligibleAt`, pending rewards (zero unless the registration is valid), tracking
+      availability, dependency getters and constants.
+    - _Requirements: 7.5, 14.3, 15.3, 16.2, 16.3_
+  - [ ] 7.3 Tests
+    - Details:
+      - `Claims.t.sol`.
+      - `Compatibility.t.sol`: calls the Diamond through Bonanza's and Rooms' router interface, including the
+        zero-weight readiness gate.
+      - `Safety.t.sol`: cross-facet reentrancy through a token hook, plus inexact transfers in and out.
+      - A loupe test: every selector installed, no collisions.
+    - _Requirements: 1.1, 10, 15, 16.1, 17 (Property 5)_
+
+- [ ] 8. Checkpoint: the full local diamond suite, formatting and sizes pass. Commit the slices. Ask if questions come
+  up.
+
+- [ ] 9. Gas, invariants and fork
+  - [ ] 9.1 `test/diamond/Gas.t.sol`
+    - Details: register, sync-forfeit, upgrade and claim at 1, 4 and 64 assets. Set the final `MAX_OPERATOR_BATCH` and
+      record the measurements in the docs.
+    - _Requirements: 6.8, 7.4, 10.5_
+  - [ ] 9.2 `test/diamond/invariant/RouterInvariant.t.sol` and its handler
+    - Details: the handler covers register, transfer, round trip, activation, deposit, sync, claim, deregister and
+      recover, with bounded inputs so that `fail_on_revert` holds.
+    - _Requirements: 4, 5, 8, 11 (Properties 1–4, 7, 11–13, 16)_
+  - [ ] 9.3 `test/diamond/fork/RouterDiamondFork.t.sol`
+    - Details:
+      - Env-gated, on a pinned chain 4663 block.
+      - Uses the real collection, registry and vault (buy, redeem, `recoverToVault`).
+      - A test transfer-tracking consumer is installed by impersonating the registry owner.
+      - A full end-to-end run with Statics' reworked tracking belongs in the Statics repository once its transfer
+        tracking is updated.
+    - _Requirements: 7, 8, 18.2, 19.5_
+
+- [ ] 10. Formal verification
+  - [ ] 10.1 Certora
+    - Details: new `certora/harness/RouterDiamondCertoraHarness.sol`, plus specs and configs ported from V1's
+      accounting, conservation and settlement-math specs.
+    - _Requirements: 11 (Properties 1–3, 7, 12)_
+  - [ ] 10.2 Halmos
+    - Details: new `test/formal/RouterDiamond*.halmos.t.sol` covering the finalize latch, the validity check and
+      registration gating, added to `scripts/run-halmos.sh`.
+    - _Requirements: 2, 6, 7, 14 (Properties 6, 8, 9, 15)_
+  - [ ] 10.3 Results summary
+    - Details: a summary section in `docs/formal-verification-results.md`. Raw artifacts are not committed.
+
+- [ ] 11. Checkpoint: CI is green on the branch and the formal results are recorded. Ask if questions come up.
+
+- [ ] 12. Deployment tooling and docs
+  - [ ] 12.1 `script/DeployOperatorFeeRouterDiamond.s.sol`
+    - Details:
+      - Deploys the facets, the init and the Diamond with its cuts.
+      - Asserts the chain ID, that authority is the router timelock, and the timelock's delay.
+      - Writes the manifest.
+    - _Requirements: 19.3, 19.5_
+  - [ ] 12.2 Deployment manifest
+    - Details: a schema for `deployments/4663/operator-fee-router-diamond.json` (facet addresses, runtime code hashes,
+      selectors, compiler, Standard JSON reference), plus validator cases in `test/test_deployment_manifest.py`.
+    - _Requirements: 19.3_
+  - [ ] 12.3 `test/diamond/Deployment.t.sol` and CI
+    - Details: dry-runs the script and checks selectors against `RouterSelectors`. Adds the metadata check step to CI.
+    - _Requirements: 19.1, 19.2_
+  - [ ] 12.4 `docs/diamond-deployment.md` runbook
+    - Details, in order:
+      1. Fork rehearsal.
+      2. Metadata check.
+      3. Broadcast.
+      4. Standard JSON retention.
+      5. Full-match verification of every contract before any asset is registered.
+      6. Register at least one Operator before repointing Bonanza or Rooms.
+      7. Finalize, once the criteria are met, including a settled Statics consumer.
+    - _Requirements: 19.4, 19.5_
+  - [ ] 12.5 Architecture docs
+    - Details: `docs/diamond-architecture.md`, plus a `README.md` update explaining V1 and the Diamond router.
+    - _Requirements: 16, 18_
+
+- [ ] 13. Release candidate review
+  - [ ] 13.1 Independent review of the committed candidate.
+  - [ ] 13.2 Fix confirmed findings in separate commits, then rerun the affected suites and the release gates.
+
+- [ ] 14. Final checkpoint: all tests, invariants, sizes, formatting and the metadata check pass, and formal results
+  are summarized.
+
+## External Changes (tracked outside this repository)
+
+- Statics: remove the router transfer callback and binding; keep transfer-state views and monotonic nonces.
+- Statics: wipe Diamond Genesis registration on owner-changing transfers.
+- Bonanza: flush tip, router approval as a BONANZA consumer, and repointing to the new router.
+- Rooms: repointing to the new router.
