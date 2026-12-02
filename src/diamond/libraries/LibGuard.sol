@@ -13,13 +13,13 @@ library LibGuard {
     uint256 internal constant ENTERED = 2;
 
     function enter() internal {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         if (l.reentrancyStatus != NOT_ENTERED) revert IRouterErrors.Reentrancy();
         l.reentrancyStatus = ENTERED;
     }
 
     function exit() internal {
-        LibRouterStorage.layout().reentrancyStatus = NOT_ENTERED;
+        LibRouterStorage.state().reentrancyStatus = NOT_ENTERED;
     }
 
     function enforceAuthority() internal view {

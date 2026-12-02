@@ -24,7 +24,7 @@ contract OperatorFeeRouterInit is IRouterErrors, IRouterEvents {
     }
 
     function initialize(InitParams calldata params) external {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         if (l.initialized) revert AlreadyInitialized();
 
         _requireContract(params.operatorCollection);

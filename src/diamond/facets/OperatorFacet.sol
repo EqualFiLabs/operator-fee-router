@@ -19,13 +19,13 @@ import {RouterModifiers} from "./RouterModifiers.sol";
 /// @notice Owner registration, permissionless synchronization and claims.
 contract OperatorFacet is IOperators, RouterModifiers {
     function registerOperator(uint256 operatorId) external nonReentrant {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         _register(l, operatorId, _requireTracking(l));
     }
 
     function registerOperators(uint256[] calldata operatorIds) external nonReentrant {
         _requireBatch(operatorIds.length);
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         uint64 trackingStartedAt = _requireTracking(l);
         for (uint256 i; i < operatorIds.length; ++i) {
             _register(l, operatorIds[i], trackingStartedAt);
@@ -33,12 +33,12 @@ contract OperatorFacet is IOperators, RouterModifiers {
     }
 
     function syncOperator(uint256 operatorId) external nonReentrant returns (SyncResult) {
-        return _sync(LibRouterStorage.layout(), operatorId);
+        return _sync(LibRouterStorage.state(), operatorId);
     }
 
     function syncOperators(uint256[] calldata operatorIds) external nonReentrant returns (SyncResult[] memory results) {
         _requireBatch(operatorIds.length);
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         results = new SyncResult[](operatorIds.length);
         for (uint256 i; i < operatorIds.length; ++i) {
             results[i] = _sync(l, operatorIds[i]);
@@ -52,7 +52,7 @@ contract OperatorFacet is IOperators, RouterModifiers {
         returns (uint256 amount)
     {
         _validateReceiver(receiver);
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         RewardBook storage book = LibRewards.registeredBook(l, asset);
         if (!_syncOwned(l, operatorId)) return 0;
 
@@ -74,7 +74,7 @@ contract OperatorFacet is IOperators, RouterModifiers {
         _requireBatch(operatorIds.length);
         uint256 assetCount = assets.length;
         if (assetCount == 0 || assetCount > RouterConstants.MAX_REWARD_ASSETS) revert InvalidBatchSize(assetCount);
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         for (uint256 j; j < assetCount; ++j) {
             LibRewards.registeredBook(l, assets[j]);
         }

@@ -16,22 +16,22 @@ import {
 /// @notice Read-only views for interfaces, keepers and indexers.
 contract RouterViewFacet is IRouterViews {
     function registrationOf(uint256 operatorId) external view returns (address owner, uint64 nonce, uint16 weight) {
-        Registration storage registration = LibRouterStorage.layout().registrations[operatorId];
+        Registration storage registration = LibRouterStorage.state().registrations[operatorId];
         return (registration.owner, registration.nonce, registration.weight);
     }
 
     function registrationStatus(uint256 operatorId) external view returns (RegistrationStatus result) {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         (result,) = LibRegistration.status(l, operatorId, l.registrations[operatorId]);
     }
 
     function effectiveWeight(uint256 operatorId) external view returns (uint256) {
-        return LibRouterStorage.layout().registrations[operatorId].weight;
+        return LibRouterStorage.state().registrations[operatorId].weight;
     }
 
     /// @notice Earliest time the Operator's current owner can register it; zero while tracking is unavailable.
     function eligibleAt(uint256 operatorId) external view returns (uint64) {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         (bool ok, uint64 trackingStartedAt) = LibRegistration.readTrackingStart(l);
         if (!ok || trackingStartedAt == 0) return 0;
         uint64 lastTransferAt;
@@ -42,7 +42,7 @@ contract RouterViewFacet is IRouterViews {
 
     /// @notice Claimable amount at the stored Weight; zero unless the registration is valid.
     function pendingOperatorRewards(uint256 operatorId, address asset) external view returns (uint256) {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         RewardBook storage book = LibRewards.registeredBook(l, asset);
         Registration memory registration = l.registrations[operatorId];
         (RegistrationStatus current,) = LibRegistration.status(l, operatorId, registration);
@@ -55,7 +55,7 @@ contract RouterViewFacet is IRouterViews {
         view
         returns (address[] memory assets, uint256[] memory amounts)
     {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         assets = l.rewardAssets;
         amounts = new uint256[](assets.length);
         Registration memory registration = l.registrations[operatorId];
@@ -69,7 +69,7 @@ contract RouterViewFacet is IRouterViews {
     /// @notice True while new registrations are possible: tracking has started, the Statics Diamond is the
     /// registry's active consumer, and its transfer view answers.
     function transferTrackingAvailable() external view returns (bool) {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         (bool active,) = LibRegistration.trackingActive(l);
         if (!active) return false;
         (bool ok,,) = LibRegistration.readTransferState(l, 1);
@@ -77,19 +77,19 @@ contract RouterViewFacet is IRouterViews {
     }
 
     function operatorCollection() external view returns (address) {
-        return LibRouterStorage.layout().operatorCollection;
+        return LibRouterStorage.state().operatorCollection;
     }
 
     function activationRegistry() external view returns (address) {
-        return LibRouterStorage.layout().activationRegistry;
+        return LibRouterStorage.state().activationRegistry;
     }
 
     function operatorVault() external view returns (address) {
-        return LibRouterStorage.layout().operatorVault;
+        return LibRouterStorage.state().operatorVault;
     }
 
     function staticsDiamond() external view returns (address) {
-        return LibRouterStorage.layout().staticsDiamond;
+        return LibRouterStorage.state().staticsDiamond;
     }
 
     function RAY() external pure returns (uint256) {

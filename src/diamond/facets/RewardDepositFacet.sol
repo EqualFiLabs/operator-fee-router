@@ -11,7 +11,7 @@ import {RouterModifiers} from "./RouterModifiers.sol";
 /// @notice Contributor deposits and held-forfeiture release. Deposits never touch individual registrations.
 contract RewardDepositFacet is IRewardDeposits, RouterModifiers {
     function addRewards(address asset, uint256 amount) external nonReentrant {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         RewardBook storage book = LibRewards.registeredBook(l, asset);
         if (!book.depositsEnabled) revert RewardAssetDisabled(asset);
         if (amount == 0) revert ZeroAmount();
@@ -35,7 +35,7 @@ contract RewardDepositFacet is IRewardDeposits, RouterModifiers {
         nonReentrant
         returns (uint256 amount, uint256 remainderRay)
     {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         RewardBook storage book = LibRewards.registeredBook(l, asset);
         amount = book.heldForfeiture;
         remainderRay = book.heldForfeitureRemainderRay;
@@ -46,11 +46,11 @@ contract RewardDepositFacet is IRewardDeposits, RouterModifiers {
 
     /// @notice V1 compatibility: there is no bootstrap, so the router is ready once initialized.
     function bootstrapFinalized() external view returns (bool) {
-        return LibRouterStorage.layout().initialized;
+        return LibRouterStorage.state().initialized;
     }
 
     /// @notice Total registered Weight, including stale registrations not yet processed.
     function totalEffectiveWeight() external view returns (uint256) {
-        return LibRouterStorage.layout().totalWeight;
+        return LibRouterStorage.state().totalWeight;
     }
 }

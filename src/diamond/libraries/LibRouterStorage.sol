@@ -27,7 +27,7 @@ library LibRouterStorage {
         // Append-only below this line.
     }
 
-    function layout() internal pure returns (Layout storage l) {
+    function state() internal pure returns (Layout storage l) {
         bytes32 slot = ROUTER_STORAGE_SLOT;
         assembly ("memory-safe") {
             l.slot := slot

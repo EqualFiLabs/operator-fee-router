@@ -67,13 +67,13 @@ contract GovernanceFacet is IRouterGovernance, RouterModifiers {
         if (delay < RouterConstants.MIN_MATURITY_DELAY || delay > RouterConstants.MAX_MATURITY_DELAY) {
             revert InvalidMaturityDelay(delay);
         }
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         uint64 previous = l.maturityDelay;
         l.maturityDelay = delay;
         emit MaturityDelayUpdated(previous, delay);
     }
 
     function maturityDelay() external view returns (uint64) {
-        return LibRouterStorage.layout().maturityDelay;
+        return LibRouterStorage.state().maturityDelay;
     }
 }

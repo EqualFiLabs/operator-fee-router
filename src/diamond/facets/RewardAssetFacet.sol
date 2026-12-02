@@ -13,7 +13,7 @@ import {RouterModifiers} from "./RouterModifiers.sol";
 /// @notice Reward-asset lifecycle: registration, deposit switches, claim-only expiry and surplus recovery.
 contract RewardAssetFacet is IRewardAssets, RouterModifiers {
     function registerRewardAsset(address asset) external nonReentrant onlyAssetManager {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         if (l.deregistered[asset]) revert RewardAssetPermanentlyDeregistered(asset);
         _requireContract(asset);
         RewardBook storage book = l.books[asset];
@@ -32,7 +32,7 @@ contract RewardAssetFacet is IRewardAssets, RouterModifiers {
     }
 
     function setRewardAssetEnabled(address asset, bool enabled) external onlyAssetManager {
-        RewardBook storage book = LibRewards.registeredBook(LibRouterStorage.layout(), asset);
+        RewardBook storage book = LibRewards.registeredBook(LibRouterStorage.state(), asset);
         if (book.depositsEnabled == enabled) return;
         book.depositsEnabled = enabled;
         emit RewardAssetEnabled(asset, enabled);
@@ -41,7 +41,7 @@ contract RewardAssetFacet is IRewardAssets, RouterModifiers {
     /// @notice Expires every unclaimed entitlement of a claim-only asset and frees its slot permanently.
     /// @dev Makes no token call, so a broken token cannot block expiry.
     function deregisterRewardAsset(address asset) external nonReentrant onlyAuthority {
-        LibRouterStorage.Layout storage l = LibRouterStorage.layout();
+        LibRouterStorage.Layout storage l = LibRouterStorage.state();
         RewardBook storage book = LibRewards.registeredBook(l, asset);
         if (book.depositsEnabled) revert RewardAssetNotClaimOnly(asset);
 
@@ -76,39 +76,39 @@ contract RewardAssetFacet is IRewardAssets, RouterModifiers {
     }
 
     function isRewardAsset(address asset) external view returns (bool) {
-        return LibRouterStorage.layout().books[asset].registered;
+        return LibRouterStorage.state().books[asset].registered;
     }
 
     function rewardAssetEnabled(address asset) external view returns (bool) {
-        return LibRouterStorage.layout().books[asset].depositsEnabled;
+        return LibRouterStorage.state().books[asset].depositsEnabled;
     }
 
     function isRewardAssetDeregistered(address asset) external view returns (bool) {
-        return LibRouterStorage.layout().deregistered[asset];
+        return LibRouterStorage.state().deregistered[asset];
     }
 
     function expiredRewards(address asset) external view returns (uint256) {
-        return LibRouterStorage.layout().expired[asset];
+        return LibRouterStorage.state().expired[asset];
     }
 
     function rewardAssetCount() external view returns (uint256) {
-        return LibRouterStorage.layout().rewardAssets.length;
+        return LibRouterStorage.state().rewardAssets.length;
     }
 
     function rewardAssetAt(uint256 index) external view returns (address) {
-        return LibRouterStorage.layout().rewardAssets[index];
+        return LibRouterStorage.state().rewardAssets[index];
     }
 
     function rewardAssets() external view returns (address[] memory) {
-        return LibRouterStorage.layout().rewardAssets;
+        return LibRouterStorage.state().rewardAssets;
     }
 
     function rewardBook(address asset) external view returns (RewardBook memory) {
-        return LibRouterStorage.layout().books[asset];
+        return LibRouterStorage.state().books[asset];
     }
 
     function heldForfeiture(address asset) external view returns (uint256 amount, uint256 remainderRay) {
-        RewardBook storage book = LibRouterStorage.layout().books[asset];
+        RewardBook storage book = LibRouterStorage.state().books[asset];
         return (book.heldForfeiture, book.heldForfeitureRemainderRay);
     }
 
@@ -118,7 +118,7 @@ contract RewardAssetFacet is IRewardAssets, RouterModifiers {
 
     function _availableSurplus(address asset) private view returns (uint256) {
         uint256 balance = IERC20(asset).balanceOf(address(this));
-        uint256 liability = LibRouterStorage.layout().books[asset].liability;
+        uint256 liability = LibRouterStorage.state().books[asset].liability;
         return balance > liability ? balance - liability : 0;
     }
 
