@@ -1,5 +1,79 @@
 # Formal verification summary
 
+## Router Diamond — December 2, 2026
+
+Both provers ran on commit `5cffd01259479cd7bc2e30c4bcd5c8991ae07569`. Solidity 0.8.38+commit.1835d247, Cancun,
+optimizer 200 runs, via IR disabled, metadata hash `ipfs` with CBOR. Halmos 0.3.3 and certora-cli 8.18.0 ran on a
+dedicated verification host with Foundry 1.7.1, the toolchain CI pins. Foundry 1.7.1 and 1.9.0 builds produce
+identical runtime bytecode for every release contract:
+
+| Contract | Runtime code hash |
+|---|---|
+| `OperatorFeeRouterDiamond` | `0x5f71fcaf21d71da32b7950bf5bf8889ac09d3b7580f7322c58d3827c245677d3` |
+| `OperatorFeeRouterInit` | `0x6370e36b10b546c1ededff30c51602e85127934fa69261d0f0684e6d2599bbed` |
+| `DiamondCutFacet` | `0x2d6ffe94a5ed3b30c9ee06f7c409e86d1604f2056f958cc24b8e2f6a2e8eb224` |
+| `DiamondLoupeFacet` | `0x885c57ce8ebc6b4e15185bf8a3321412e0ba901c1bca668024728de0445d8959` |
+| `GovernanceFacet` | `0xf8a819af4abb71b0fc5d41dd37067f1ea011b5707df81fb17e60743a293c33bc` |
+| `RewardAssetFacet` | `0x4231bc24ec836a5ed1896a21a6e095854331b3450fd7193c357c97f2648338b3` |
+| `RewardDepositFacet` | `0xd706929984e0f2b1c0c7117e51fd262e43cc0932079e8413331473437d3f323f` |
+| `OperatorFacet` | `0xd2cc87b30b24ba6b56fc4088aa220c07891bfe6cfc5ca13d1250c9ae16b6807c` |
+| `RouterViewFacet` | `0x3418c079f407230b43369f14a887cc396fbce8560de2b47f77dbf889e793a86c` |
+
+### Halmos
+
+The guarded runner passed all 43 properties and exited successfully with no incomplete-proof warnings: the 32 V1
+timelock, synchronization and lifecycle properties, plus 11 Router Diamond properties in
+`test/formal/RouterDiamond.halmos.t.sol`. The Diamond properties run the deployed facet set behind the real Diamond
+proxy, against mock Statics contracts with one registered Operator and one reward asset (loop bound 4):
+
+- only the authority can cut;
+- after `finalize()` every cut and a second finalization revert;
+- finalization changes nothing but the latch;
+- renouncing authority requires finalization;
+- only the current owner can register;
+- registration succeeds exactly when maturity has elapsed;
+- vault inventory never registers;
+- registration requires both an active Statics consumer and a working transfer view;
+- the validity predicate matches owner, nonce and multiplier across every combination of sale, round trip,
+  activation, multiplier override and tracking outage;
+- a stale registration is never paid;
+- claims survive a tracking outage.
+
+### Certora
+
+`certora/conf/RouterDiamondMath.conf` verified 3 rules: settlement reconstructs its input exactly with a normalized
+remainder, settlement results fit the packed 128-bit fields within the liability bound, and carried-remainder
+addition is exact and normalized. The index arithmetic is V1's unchanged `LibIndexMath`, covered by `IndexMath.spec`.
+
+`certora/conf/RouterDiamondAccounting.conf` verified 9 properties over a harness that combines the five accounting
+facets on the Diamond's namespaced storage, with two linked exact-transfer tokens:
+
+- `assetListIsLive`: every listed asset is registered, not expired and listed once;
+- `conservation`: per asset, liability equals added minus claimed minus expired, and an expired asset owes nothing
+  and holds no forfeiture;
+- `solvency`: the router's token balance covers that token's liability;
+- `indexNeverDecreases`;
+- `syncMovesNoValue`: syncing, including forfeiture, changes no liability, total or balance;
+- `depositLeavesRegistrationsUntouched`;
+- `onlyTheRegisteredOwnerExtractsClaims`;
+- `onlyAuthorityChangesConfiguration`;
+- `finalizationIsPermanent`.
+
+Every Statics and registry read (owner, multiplier, transfer state, tracking status) and the proposer lookup are
+summarized as unconstrained, so these properties hold for any answer those contracts could give. Basic sanity checks
+found no vacuous rule. `finalize()` is excluded from the permanence rule because on a finalized router it always
+reverts; Halmos covers that case.
+
+### Bounds and limits
+
+- Invariants and parametric rules assume at most two listed assets in the pre-state (three after one registration)
+  and exclude the batch entry points, which repeat the single-Operator paths over caller-sized arrays.
+- The accounting harness omits the cut and loupe facets, which hold no accounting state; Halmos covers the cut
+  boundary through the real Diamond.
+- Aggregate entitlement bounds (the sum of every Operator's entitlement never exceeds the liability) are covered by
+  the Foundry invariant suite, not by these proofs.
+- None of this binds deployment arguments or live-chain behavior. Generated proof outputs remain private.
+
 ## Current release binding — November 9, 2026
 
 Release candidate `90ce7b5106c714290643440f21d68527e5438125` uses Solidity

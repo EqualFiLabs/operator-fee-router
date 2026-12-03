@@ -57,5 +57,5 @@ jobs:
       - name: Install Halmos
         run: pipx install halmos==0.3.3
 
-      - name: Prove all 32 properties and reject incomplete proofs
+      - name: Prove all 43 properties and reject incomplete proofs
         run: bash scripts/run-halmos.sh
