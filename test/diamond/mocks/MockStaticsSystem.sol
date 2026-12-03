@@ -105,7 +105,8 @@ contract MockStaticsDiamond is IMockTransitionConsumer {
         Normal,
         Revert,
         Malformed,
-        BurnGas
+        BurnGas,
+        Oversized
     }
 
     address public immutable genesisCollection;
@@ -165,6 +166,12 @@ contract MockStaticsDiamond is IMockTransitionConsumer {
             assembly ("memory-safe") {
                 mstore(0, 1)
                 return(0, 31)
+            }
+        }
+        if (current == Mode.Oversized) {
+            // About 57k gas of memory expansion here, within the router's 100k cap.
+            assembly ("memory-safe") {
+                return(0, 150000)
             }
         }
     }

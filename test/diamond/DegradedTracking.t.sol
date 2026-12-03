@@ -2,6 +2,7 @@
 pragma solidity 0.8.38;
 
 import {IRouterErrors} from "../../src/diamond/interfaces/IRouterErrors.sol";
+import {LibRegistration} from "../../src/diamond/libraries/LibRegistration.sol";
 import {RegistrationStatus, SyncResult} from "../../src/diamond/shared/RouterTypes.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
 import {RouterFixture} from "./Fixture.sol";
@@ -33,6 +34,25 @@ contract DegradedTrackingTest is RouterFixture {
     function test_GasExhaustingViewIsTreatedAsUnavailable() public {
         statics.setMode(MockStaticsDiamond.Mode.BurnGas);
         _assertDegraded();
+    }
+
+    function test_OversizedViewIsTreatedAsUnavailable() public {
+        statics.setMode(MockStaticsDiamond.Mode.Oversized);
+        _assertDegraded();
+    }
+
+    /// @dev The router checks the response size without copying it, so an oversized response costs no more than the
+    /// view's own capped gas. Copying it would add about 70k on top.
+    function test_OversizedViewCostsNoMoreThanTheGasCap() public {
+        uint256 before = gasleft();
+        router.registrationStatus(1);
+        uint256 normal = before - gasleft();
+
+        statics.setMode(MockStaticsDiamond.Mode.Oversized);
+        before = gasleft();
+        router.registrationStatus(1);
+        uint256 oversized = before - gasleft();
+        assertLt(oversized, normal + LibRegistration.STATICS_VIEW_GAS);
     }
 
     function test_ConsumerSwitchStopsRegistrationButNotClaims() public {

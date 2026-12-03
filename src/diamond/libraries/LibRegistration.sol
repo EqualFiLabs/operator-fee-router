@@ -33,24 +33,38 @@ library LibRegistration {
         view
         returns (bool ok, uint64 nonce, uint64 lastTransferAt)
     {
-        (bool success, bytes memory result) = l.staticsDiamond.staticcall{gas: STATICS_VIEW_GAS}(
-            abi.encodeCall(IStaticsTransferSource.genesisTransferState, (operatorId))
+        (bool success, uint256 rawNonce, uint256 rawLastTransferAt) = _staticsRead(
+            l.staticsDiamond, abi.encodeCall(IStaticsTransferSource.genesisTransferState, (operatorId)), 64
         );
-        if (!success || result.length != 64) return (false, 0, 0);
-        (uint256 rawNonce, uint256 rawLastTransferAt) = abi.decode(result, (uint256, uint256));
-        if (rawNonce > type(uint64).max || rawLastTransferAt > type(uint64).max) return (false, 0, 0);
+        if (!success || rawNonce > type(uint64).max || rawLastTransferAt > type(uint64).max) return (false, 0, 0);
         return (true, uint64(rawNonce), uint64(rawLastTransferAt));
     }
 
     /// @notice Reads Tracking Start. Returns `ok == false` on revert or malformed data.
     function readTrackingStart(LibRouterStorage.Layout storage l) internal view returns (bool ok, uint64 startedAt) {
-        (bool success, bytes memory result) = l.staticsDiamond.staticcall{gas: STATICS_VIEW_GAS}(
-            abi.encodeCall(IStaticsTransferSource.genesisTransferTrackingStartedAt, ())
+        (bool success, uint256 raw,) = _staticsRead(
+            l.staticsDiamond, abi.encodeCall(IStaticsTransferSource.genesisTransferTrackingStartedAt, ()), 32
         );
-        if (!success || result.length != 32) return (false, 0);
-        uint256 raw = abi.decode(result, (uint256));
-        if (raw > type(uint64).max) return (false, 0);
+        if (!success || raw > type(uint64).max) return (false, 0);
         return (true, uint64(raw));
+    }
+
+    /// @dev Calls a Statics view under the gas cap and copies at most two words of its response into scratch space.
+    /// The response's size is checked without copying it, so an oversized response costs the caller nothing beyond
+    /// the cap. `ok` requires a successful call returning exactly `expectedSize` bytes; `second` is meaningful only
+    /// when `expectedSize` is 64.
+    function _staticsRead(address target, bytes memory callData, uint256 expectedSize)
+        private
+        view
+        returns (bool ok, uint256 first, uint256 second)
+    {
+        uint256 gasCap = STATICS_VIEW_GAS;
+        assembly ("memory-safe") {
+            let success := staticcall(gasCap, target, add(callData, 0x20), mload(callData), 0x00, 0x40)
+            ok := and(success, eq(returndatasize(), expectedSize))
+            first := mload(0x00)
+            second := mload(0x20)
+        }
     }
 
     /// @notice True while tracking has started and the Statics Diamond is the registry's active consumer.
