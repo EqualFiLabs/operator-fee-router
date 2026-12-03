@@ -3,6 +3,14 @@
 
 Usage: python3 -I script/finalize-diamond-deployment.py DIAMOND_TX [CANDIDATE_JSON]
 
+Run from the release checkout after `forge build` and `scripts/check-metadata.sh`. The finalizer reads the release
+artifacts from forge's configured output directory and requires:
+
+- every deployed contract's runtime code to equal its metadata-checked release artifact, by name;
+- each facet's recorded selectors to be exactly its artifact's ABI;
+- the Diamond's creation transaction input to equal the Diamond's release creation code followed by the constructor
+  arguments rebuilt from the candidate (authority, cuts, initializer and initializer calldata).
+
 Load ROBINHOOD_MAINNET from the private RPC configuration first. RPC failures are reported without endpoint details,
 and a failed check leaves any previous final manifest untouched.
 """
@@ -32,7 +40,13 @@ MATURITY_DELAY = "21600"
 ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 HASH = re.compile(r"^0x[0-9a-fA-F]{64}$")
 SELECTOR = re.compile(r"^0x[0-9a-fA-F]{8}$")
-DEFAULT_CANDIDATE = Path(__file__).resolve().parents[1] / "deployments/4663/operator-fee-router-diamond.candidate.json"
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CANDIDATE = ROOT / "deployments/4663/operator-fee-router-diamond.candidate.json"
+METADATA_CHECK = ROOT / "scripts/check-metadata.sh"
+DIAMOND_ARTIFACT = "OperatorFeeRouterDiamond"
+INIT_ARTIFACT = "OperatorFeeRouterInit"
+INITIALIZE_SIGNATURE = "initialize((address,address,address,address))"
+FACET_CUT_ADD = 0
 
 
 class Failure(Exception):
@@ -97,6 +111,101 @@ def same(actual, expected, label):
         raise Failure(f"{label} mismatch")
 
 
+def release_artifacts():
+    """Load the nine release artifacts from forge's configured output directory and check their metadata hashes."""
+    try:
+        result = subprocess.run(
+            [os.environ.get("FORGE_BIN", "forge"), "config", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=ROOT,
+        )
+        out = Path(json.loads(result.stdout)["out"]) if result.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, KeyError, TypeError):
+        out = None
+    if out is None:
+        raise Failure("Could not resolve forge's output directory")
+    if not out.is_absolute():
+        out = ROOT / out
+
+    names = (DIAMOND_ARTIFACT, INIT_ARTIFACT, *FACETS)
+    paths = {name: out / f"{name}.sol" / f"{name}.json" for name in names}
+    check = subprocess.run(
+        ["bash", str(METADATA_CHECK), *map(str, paths.values())], capture_output=True, text=True, timeout=120
+    )
+    if check.returncode != 0:
+        raise Failure("Release artifacts failed the metadata check; rebuild with the release settings")
+
+    artifacts = {}
+    for name, path in paths.items():
+        try:
+            artifact = json.loads(path.read_text())
+            artifacts[name] = {
+                "creation": hex_bytes(artifact["bytecode"]["object"]),
+                "runtime": hex_bytes(artifact["deployedBytecode"]["object"]),
+                "methods": artifact["methodIdentifiers"],
+            }
+            linked = artifact["bytecode"].get("linkReferences") or artifact["deployedBytecode"].get("linkReferences")
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+            raise Failure(f"{name} release artifact is unreadable")
+        if linked:
+            raise Failure(f"{name} release artifact needs linking")
+    return artifacts
+
+
+def hex_bytes(value):
+    if not isinstance(value, str) or not re.fullmatch(r"0x(?:[0-9a-fA-F]{2})*", value):
+        raise ValueError("not hex")
+    return bytes.fromhex(value[2:])
+
+
+def word(value):
+    return value.to_bytes(32, "big")
+
+
+def address_word(address):
+    return word(int(address, 16))
+
+
+def dynamic_bytes(data):
+    return word(len(data)) + data + b"\0" * (-len(data) % 32)
+
+
+def encode_constructor(authority, cuts, init, init_calldata):
+    """ABI-encode (address, (address,uint8,bytes4[])[], address, bytes), the Diamond constructor's arguments."""
+    encoded_cuts = []
+    for facet, action, selectors in cuts:
+        selector_words = b"".join(bytes.fromhex(selector[2:]).ljust(32, b"\0") for selector in selectors)
+        encoded_cuts.append(address_word(facet) + word(action) + word(96) + word(len(selectors)) + selector_words)
+    offsets = []
+    position = 32 * len(encoded_cuts)
+    for encoded in encoded_cuts:
+        offsets.append(word(position))
+        position += len(encoded)
+    cuts_tail = word(len(encoded_cuts)) + b"".join(offsets) + b"".join(encoded_cuts)
+    head_size = 32 * 4
+    return (
+        address_word(authority)
+        + word(head_size)
+        + address_word(init)
+        + word(head_size + len(cuts_tail))
+        + cuts_tail
+        + dynamic_bytes(init_calldata)
+    )
+
+
+def expected_creation_input(candidate, artifacts):
+    initialize = artifacts[INIT_ARTIFACT]["methods"].get(INITIALIZE_SIGNATURE)
+    if not isinstance(initialize, str) or not re.fullmatch(r"[0-9a-fA-F]{8}", initialize):
+        raise Failure("Initializer artifact lacks initialize")
+    init_calldata = bytes.fromhex(initialize) + b"".join(address_word(candidate[key]) for key in DEPENDENCIES)
+    cuts = [(candidate["facets"][name]["address"], FACET_CUT_ADD, candidate["facets"][name]["selectors"])
+            for name in FACETS]
+    arguments = encode_constructor(candidate["authority"], cuts, candidate["init"], init_calldata)
+    return artifacts[DIAMOND_ARTIFACT]["creation"] + arguments
+
+
 def validate_candidate(candidate):
     def address(value):
         return isinstance(value, str) and ADDRESS.match(value) and value.lower() != ZERO_ADDRESS
@@ -126,7 +235,13 @@ def validate_candidate(candidate):
         raise Failure("Candidate manifest is incomplete or malformed")
 
 
-def verify(candidate, transaction):
+def verify(candidate, transaction, artifacts):
+    for name in FACETS:
+        recorded = [selector.lower() for selector in candidate["facets"][name]["selectors"]]
+        released = sorted("0x" + selector.lower() for selector in artifacts[name]["methods"].values())
+        if sorted(recorded) != released or len(set(recorded)) != len(recorded):
+            raise Failure(f"{name} selectors differ from its release artifact")
+
     same(cast("chain-id"), CHAIN_ID, "chain ID")
     receipt = cast_json("receipt", transaction)
     same(receipt.get("transactionHash"), transaction, "transaction hash")
@@ -136,11 +251,29 @@ def verify(candidate, transaction):
         raise Failure("Diamond deployment transaction is not confirmed")
     same(receipt.get("contractAddress"), candidate["diamond"], "deployed Diamond address")
 
-    contracts = [("Diamond", candidate["diamond"], candidate["diamondCodehash"])]
-    contracts.append(("initializer", candidate["init"], candidate["initCodehash"]))
-    contracts += [(name, candidate["facets"][name]["address"], candidate["facets"][name]["codehash"]) for name in FACETS]
-    for label, address, codehash in contracts:
+    creation = cast_json("tx", transaction)
+    if creation.get("to") not in (None, ""):
+        raise Failure("Diamond deployment transaction is not a contract creation")
+    try:
+        mined_input = hex_bytes(creation.get("input"))
+    except ValueError:
+        raise Failure("Diamond deployment transaction input is unreadable")
+    if mined_input != expected_creation_input(candidate, artifacts):
+        raise Failure("Diamond creation input differs from the release build and candidate")
+
+    contracts = [("Diamond", DIAMOND_ARTIFACT, candidate["diamond"], candidate["diamondCodehash"])]
+    contracts.append(("initializer", INIT_ARTIFACT, candidate["init"], candidate["initCodehash"]))
+    contracts += [
+        (name, name, candidate["facets"][name]["address"], candidate["facets"][name]["codehash"]) for name in FACETS
+    ]
+    for label, artifact, address, codehash in contracts:
         same(cast("codehash", address), codehash, f"{label} runtime code hash")
+        try:
+            deployed = hex_bytes(cast("code", address))
+        except ValueError:
+            raise Failure(f"{label} runtime code is unreadable")
+        if deployed != artifacts[artifact]["runtime"]:
+            raise Failure(f"{label} runtime code differs from its release artifact")
 
     diamond = candidate["diamond"]
     installed = parse_list(call(diamond, "facetAddresses()(address[])"))
@@ -184,7 +317,8 @@ def main(argv):
         if not isinstance(candidate, dict):
             raise Failure("Candidate manifest is incomplete or malformed")
         validate_candidate(candidate)
-        manifest = dict(candidate, deploymentReceipt=verify(candidate, argv[1]))
+        artifacts = release_artifacts()
+        manifest = dict(candidate, deploymentReceipt=verify(candidate, argv[1], artifacts))
     except Failure as failure:
         print(failure, file=sys.stderr)
         return 1

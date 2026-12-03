@@ -521,7 +521,8 @@ New tests go in `test/diamond/`. V1 tests stay as they are.
 | `Gas.t.sol` | Register, sync-forfeit, upgrade and claim at 1, 4 and 64 assets. Sets `MAX_OPERATOR_BATCH`. |
 | `invariant/RouterInvariant.t.sol` | A handler drives register, transfer, round trip, activation, deposit, sync, claim, deregister and recover. Asserts Properties 1–4, 7, 11–13 and 16. |
 | `fork/RouterDiamondFork.t.sol` | Env-gated chain 4663 fork with the Statics transfer-tracking upgrade applied: real collection, registry, vault buy/redeem and `recoverToVault`. (7, 8, 18, 19.5) |
-| `Deployment.t.sol` + `scripts/check-metadata.sh` | The deploy script's selector set matches the facets. Every release artifact carries the CBOR/IPFS trailer. (19) |
+| `Deployment.t.sol` + `scripts/check-metadata.sh` | The deploy script's selector set matches the facets and it refuses a router without live tracking. Every release artifact carries the CBOR/IPFS trailer. (19) |
+| `test/test_diamond_manifest.py` | The finalizer's constructor encoding matches the ABI; it rejects a mismatched creation input, initializer, dependency, facet record or runtime code, a missing metadata hash and unavailable tracking. (19.6) |
 
 Formal verification:
 

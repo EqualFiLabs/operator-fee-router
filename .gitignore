@@ -13,3 +13,4 @@
 /.rehearsal-results/
 /scripts/mainnet-rehearsal/__pycache__/
 /test/__pycache__/
+/script/__pycache__/

@@ -1,22 +1,19 @@
 #!/usr/bin/env bash
 # Fails unless every Router Diamond release artifact embeds an IPFS metadata hash in its CBOR trailer.
-# Run after `forge build`. Pass artifact paths to check others; defaults to the Diamond release set.
+# Run after `forge build`. Pass artifact paths to check others; defaults to the Diamond release set in forge's configured
+# output directory, so a profile, FOUNDRY_OUT or foundry.toml change is checked where the build actually went.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 if [[ "$#" -eq 0 ]]; then
-  set -- \
-    out/OperatorFeeRouterDiamond.sol/OperatorFeeRouterDiamond.json \
-    out/OperatorFeeRouterInit.sol/OperatorFeeRouterInit.json \
-    out/DiamondCutFacet.sol/DiamondCutFacet.json \
-    out/DiamondLoupeFacet.sol/DiamondLoupeFacet.json \
-    out/GovernanceFacet.sol/GovernanceFacet.json \
-    out/RewardAssetFacet.sol/RewardAssetFacet.json \
-    out/RewardDepositFacet.sol/RewardDepositFacet.json \
-    out/OperatorFacet.sol/OperatorFacet.json \
-    out/RouterViewFacet.sol/RouterViewFacet.json
+  OUT="$("${FORGE_BIN:-forge}" config --json | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["out"])')"
+  set --
+  for name in OperatorFeeRouterDiamond OperatorFeeRouterInit DiamondCutFacet DiamondLoupeFacet GovernanceFacet \
+    RewardAssetFacet RewardDepositFacet OperatorFacet RouterViewFacet; do
+    set -- "$@" "$OUT/$name.sol/$name.json"
+  done
 fi
 
 python3 -I - "$@" <<'PY'

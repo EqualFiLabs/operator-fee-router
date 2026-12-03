@@ -20,8 +20,8 @@ forge build --force
 bash scripts/check-metadata.sh
 ```
 
-The check must report nine artifacts with an IPFS metadata hash. A missing or disabled metadata hash is a deployment
-blocker: fix the configuration and rebuild. Confirm that no profile, environment variable or CLI flag overrides
+The check reads forge's configured output directory and must report nine artifacts with an IPFS metadata hash. A
+missing or disabled metadata hash is a deployment blocker: fix the configuration and rebuild. Confirm that no profile, environment variable or CLI flag overrides
 `bytecode_hash = "ipfs"` or `cbor_metadata = true`.
 
 ## 2. Retain verification inputs
@@ -60,10 +60,21 @@ block number; the finalizer takes it from the receipt. Add `--broadcast` once th
 python3 -I script/finalize-diamond-deployment.py "<diamond-deployment-transaction-hash>"
 ```
 
-The finalizer reads the network and checks the receipt, the Diamond address, all nine runtime code hashes, the
-installed facet set, every facet's selectors, the authority, the absence of a pending authority, the unfinalized
-state, the maturity delay, the dependencies and live transfer tracking. Only then does it write `deployments/4663/operator-fee-router-diamond.json`.
-A failed check leaves any previous manifest untouched.
+Run it from the release checkout, after step 1's build. The finalizer:
+
+- runs the metadata check on the nine release artifacts in forge's output directory;
+- requires each facet's recorded selectors to be exactly its artifact's ABI;
+- requires the creation transaction's input to equal the Diamond's release creation code followed by the constructor
+  arguments rebuilt from the candidate (authority, cuts in order, initializer and initializer calldata), which binds
+  the recorded initializer, facet addresses and dependencies to what the Diamond actually ran;
+- requires all nine runtime codes to equal their release artifacts by name, and their code hashes to match the
+  candidate;
+- checks the receipt, the Diamond address, the installed facet set, every facet's selectors, the authority, the
+  absence of a pending authority, the unfinalized state, the maturity delay, the dependencies and live transfer
+  tracking.
+
+Only then does it write `deployments/4663/operator-fee-router-diamond.json`. A failed check leaves any previous
+manifest untouched.
 
 ## 6. Verify every contract
 

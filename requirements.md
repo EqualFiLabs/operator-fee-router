@@ -350,6 +350,8 @@ be proven to match the source.
 4. THE Router Diamond SHALL NOT have a Reward Asset registered or a Contributor pointed at it until every deployed
    contract has full-match explorer verification.
 5. THE deployment SHALL target Robinhood Chain, chain ID 4663, and SHALL be rehearsed on a mainnet fork first.
+6. THE final deployment record SHALL be written only after the Diamond's creation transaction input and every
+   deployed contract's runtime code match the metadata-checked release build, and transfer tracking is available.
 
 ## Non-Goals
 

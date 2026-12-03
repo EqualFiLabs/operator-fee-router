@@ -1,5 +1,7 @@
 """Exercise the Router Diamond manifest finalizer without signing or network access."""
 
+import copy
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,10 +11,20 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+FINALIZER = ROOT / "script/finalize-diamond-deployment.py"
 TX = "0x" + "44" * 32
 DIAMOND = "0x" + "d1" * 20
+ALTERNATE_INIT = "0x" + "e9" * 20
 FACETS = ["DiamondCutFacet", "DiamondLoupeFacet", "GovernanceFacet", "RewardAssetFacet", "RewardDepositFacet",
           "OperatorFacet", "RouterViewFacet"]
+INITIALIZE = "a1b2c3d4"
+
+
+def load_finalizer():
+    spec = importlib.util.spec_from_file_location("finalize_diamond_deployment", FINALIZER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def addr(n):
@@ -21,6 +33,10 @@ def addr(n):
 
 def code(n):
     return "0x" + f"{n:02x}" * 32
+
+
+def padded(n):
+    return "0x" + "00" * 19 + f"{n:02x}"
 
 
 CANDIDATE = {
@@ -38,30 +54,82 @@ CANDIDATE = {
                       "selectors": [f"0x{i:02x}00000{j}" for j in range(2)]} for i, name in enumerate(FACETS)},
 }
 
+
+def bytecode(seed, metadata=True):
+    """Distinct code ending in a CBOR trailer {"ipfs": bytes(34), "solc": bytes(3)} and its 51-byte length."""
+    body = bytes([seed]) * 40
+    if not metadata:
+        return "0x" + body.hex()
+    trailer = bytes.fromhex("a264697066735822") + bytes([seed]) * 34 + bytes.fromhex("64736f6c6343") + b"\x00\x08\x26"
+    return "0x" + (body + trailer + len(trailer).to_bytes(2, "big")).hex()
+
+
+def artifact(seed, methods, metadata=True):
+    return {
+        "bytecode": {"object": bytecode(seed, metadata), "linkReferences": {}},
+        "deployedBytecode": {"object": bytecode(seed + 0x80, metadata), "linkReferences": {}},
+        "methodIdentifiers": methods,
+        "metadata": {"settings": {"metadata": {"bytecodeHash": "ipfs", "appendCBOR": True}}},
+    }
+
+
+ARTIFACTS = {
+    "OperatorFeeRouterDiamond": artifact(0x01, {}),
+    "OperatorFeeRouterInit": artifact(0x02, {"initialize((address,address,address,address))": INITIALIZE}),
+}
+ARTIFACTS.update({
+    name: artifact(0x10 + i, {f"f{i}_{j}()": s[2:] for j, s in enumerate(CANDIDATE["facets"][name]["selectors"])})
+    for i, name in enumerate(FACETS)
+})
+
+FORGE = r'''#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:] != ["config", "--json"]: sys.exit(2)
+print(json.dumps({"out": os.environ["FAKE_OUT"]}))
+'''
+
 CAST = r'''#!/usr/bin/env python3
 import json, os, sys
 a = sys.argv[1:]
 mode = os.environ.get("SCENARIO", "success")
 candidate = json.loads(os.environ["CANDIDATE"])
+artifacts = json.loads(os.environ["ARTIFACTS"])
 facets = candidate["facets"]
 if mode == "rpc-error":
     print("private endpoint failure", file=sys.stderr); sys.exit(1)
-if a[0] == "chain-id":
-    print(1 if mode == "wrong-chain" else 4663)
-elif a[0] == "receipt":
-    payload = {"transactionHash": a[1], "status": "0x0" if mode == "reverted" else "0x1",
-               "blockNumber": None if mode == "pending" else "0x10", "blockHash": "0x" + "77" * 32,
-               "contractAddress": "0x" + "99" * 20 if mode == "wrong-address" else candidate["diamond"]}
+
+def contract_at(address):
+    if address.lower() == candidate["diamond"].lower(): return "OperatorFeeRouterDiamond", candidate["diamondCodehash"]
+    if address.lower() in (candidate["init"].lower(), os.environ["ALTERNATE_INIT"].lower()):
+        return "OperatorFeeRouterInit", candidate["initCodehash"]
+    for name, facet in facets.items():
+        if address.lower() == facet["address"].lower(): return name, facet["codehash"]
+    return None, "0x" + "00" * 32
+
+def emit(payload):
     if os.environ.get("RECEIPT_FORMAT") == "wrapped":
         payload = {"schema_version": 1, "success": mode != "failed-envelope", "data": payload, "errors": [],
                    "warnings": []}
     print(json.dumps(payload))
+
+if a[0] == "chain-id":
+    print(1 if mode == "wrong-chain" else 4663)
+elif a[0] == "receipt":
+    emit({"transactionHash": a[1], "status": "0x0" if mode == "reverted" else "0x1",
+          "blockNumber": None if mode == "pending" else "0x10", "blockHash": "0x" + "77" * 32,
+          "contractAddress": "0x" + "99" * 20 if mode == "wrong-address" else candidate["diamond"]})
+elif a[0] == "tx":
+    mined = os.environ["CREATION_INPUT"]
+    if mode == "wrong-input": mined = mined[:-2] + ("01" if mined.endswith("00") else "00")
+    emit({"hash": a[1], "to": "0x" + "98" * 20 if mode == "call-tx" else None, "input": mined})
 elif a[0] == "codehash":
-    hashes = {candidate["diamond"]: candidate["diamondCodehash"], candidate["init"]: candidate["initCodehash"]}
-    hashes.update({f["address"]: f["codehash"] for f in facets.values()})
-    value = hashes.get(a[1], "0x" + "00" * 32)
+    value = contract_at(a[1])[1]
     if mode == "wrong-code" and a[1] == facets["OperatorFacet"]["address"]: value = "0x" + "ee" * 32
     print(value)
+elif a[0] == "code":
+    name = contract_at(a[1])[0]
+    if mode == "wrong-runtime" and name == "OperatorFacet": name = "RewardDepositFacet"
+    print(artifacts[name]["deployedBytecode"]["object"] if name else "0x")
 elif a[0] == "call":
     signature = a[2]
     if signature == "facetAddresses()(address[])":
@@ -83,29 +151,78 @@ else:
     sys.exit(2)
 '''
 
+# Reference output of `cast abi-encode "f(address,(address,uint8,bytes4[])[],address,bytes)"` for the values in
+# test_constructor_encoding_matches_the_abi.
+CONSTRUCTOR_ENCODING = (
+    "00000000000000000000000000000000000000000000000000000000000000a0"
+    "0000000000000000000000000000000000000000000000000000000000000080"
+    "000000000000000000000000000000000000000000000000000000000000001e"
+    "0000000000000000000000000000000000000000000000000000000000000240"
+    "0000000000000000000000000000000000000000000000000000000000000002"
+    "0000000000000000000000000000000000000000000000000000000000000040"
+    "0000000000000000000000000000000000000000000000000000000000000100"
+    "0000000000000000000000000000000000000000000000000000000000000010"
+    "0000000000000000000000000000000000000000000000000000000000000000"
+    "0000000000000000000000000000000000000000000000000000000000000060"
+    "0000000000000000000000000000000000000000000000000000000000000002"
+    "1f931c1c00000000000000000000000000000000000000000000000000000000"
+    "01ffc9a700000000000000000000000000000000000000000000000000000000"
+    "0000000000000000000000000000000000000000000000000000000000000011"
+    "0000000000000000000000000000000000000000000000000000000000000000"
+    "0000000000000000000000000000000000000000000000000000000000000060"
+    "0000000000000000000000000000000000000000000000000000000000000001"
+    "bf7e214f00000000000000000000000000000000000000000000000000000000"
+    "0000000000000000000000000000000000000000000000000000000000000005"
+    "deadbeef01000000000000000000000000000000000000000000000000000000"
+)
+
 
 class DiamondManifestTest(unittest.TestCase):
     def setUp(self):
+        self.finalizer = load_finalizer()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
         self.candidate = self.directory / "operator-fee-router-diamond.candidate.json"
         self.destination = self.directory / "operator-fee-router-diamond.json"
-        self.cast = self.directory / "cast"
-        self.cast.write_text(CAST)
-        self.cast.chmod(0o700)
+        self.out = self.directory / "out"
+        for name, contents in ARTIFACTS.items():
+            path = self.out / f"{name}.sol" / f"{name}.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(contents))
+        for tool, source in (("cast", CAST), ("forge", FORGE)):
+            (self.directory / tool).write_text(source)
+            (self.directory / tool).chmod(0o700)
         self.write_candidate(CANDIDATE)
 
     def write_candidate(self, candidate):
         self.candidate.write_text(json.dumps(candidate))
 
-    def run_command(self, scenario="success", receipt_format="flat"):
+    def creation_input(self, chain):
+        released = {name: {"creation": bytes.fromhex(a["bytecode"]["object"][2:]), "methods": a["methodIdentifiers"]}
+                    for name, a in ARTIFACTS.items()}
+        return "0x" + self.finalizer.expected_creation_input(chain, released).hex()
+
+    def run_command(self, scenario="success", receipt_format="flat", chain=CANDIDATE):
         return subprocess.run(
-            ["python3", "-I", str(ROOT / "script/finalize-diamond-deployment.py"), TX, str(self.candidate)],
-            env={**os.environ, "CAST_BIN": str(self.cast), "ROBINHOOD_MAINNET": "unused-test-endpoint",
-                 "SCENARIO": scenario, "RECEIPT_FORMAT": receipt_format, "CANDIDATE": json.dumps(CANDIDATE)},
+            ["python3", "-I", str(FINALIZER), TX, str(self.candidate)],
+            env={**os.environ, "CAST_BIN": str(self.directory / "cast"), "FORGE_BIN": str(self.directory / "forge"),
+                 "FAKE_OUT": str(self.out), "ROBINHOOD_MAINNET": "unused-test-endpoint", "SCENARIO": scenario,
+                 "RECEIPT_FORMAT": receipt_format, "CANDIDATE": json.dumps(chain), "ARTIFACTS": json.dumps(ARTIFACTS),
+                 "ALTERNATE_INIT": ALTERNATE_INIT, "CREATION_INPUT": self.creation_input(chain)},
             capture_output=True, text=True,
         )
+
+    def assert_rejected(self, result, message=None):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.destination.exists())
+        if message:
+            self.assertIn(message, result.stderr)
+
+    def test_constructor_encoding_matches_the_abi(self):
+        cuts = [(padded(0x10), 0, ["0x1f931c1c", "0x01ffc9a7"]), (padded(0x11), 0, ["0xbf7e214f"])]
+        encoded = self.finalizer.encode_constructor(padded(0xa0), cuts, padded(0x1e), bytes.fromhex("deadbeef01"))
+        self.assertEqual(encoded.hex(), CONSTRUCTOR_ENCODING)
 
     def test_success_records_receipt(self):
         for receipt_format in ("flat", "wrapped"):
@@ -122,7 +239,7 @@ class DiamondManifestTest(unittest.TestCase):
         original = '{"previous": "confirmed deployment"}'
         for scenario in ("rpc-error", "wrong-chain", "reverted", "pending", "wrong-address", "wrong-code",
                          "extra-facet", "wrong-selectors", "wrong-authority", "finalized", "wrong-statics",
-                         "tracking-unavailable"):
+                         "tracking-unavailable", "call-tx", "wrong-input", "wrong-runtime"):
             with self.subTest(scenario=scenario):
                 self.destination.write_text(original)
                 result = self.run_command(scenario)
@@ -134,9 +251,7 @@ class DiamondManifestTest(unittest.TestCase):
 
     def test_unsuccessful_envelope_is_rejected(self):
         result = self.run_command("failed-envelope", receipt_format="wrapped")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Invalid or unsuccessful Cast JSON result", result.stderr)
-        self.assertFalse(self.destination.exists())
+        self.assert_rejected(result, "Invalid or unsuccessful Cast JSON result")
 
     def test_malformed_candidates_create_no_manifest(self):
         broken = [
@@ -149,8 +264,43 @@ class DiamondManifestTest(unittest.TestCase):
         for candidate in broken:
             with self.subTest(candidate=list(candidate)[:3]):
                 self.write_candidate(candidate)
-                self.assertNotEqual(self.run_command().returncode, 0)
-                self.assertFalse(self.destination.exists())
+                self.assert_rejected(self.run_command())
+
+    def test_initializer_must_be_the_one_the_diamond_ran(self):
+        # A second copy of the initializer has the same code; only the creation input tells them apart.
+        self.write_candidate(dict(CANDIDATE, init=ALTERNATE_INIT))
+        self.assert_rejected(self.run_command(), "Diamond creation input differs")
+
+    def test_dependencies_must_be_the_ones_the_diamond_was_initialized_with(self):
+        self.write_candidate(dict(CANDIDATE, staticsDiamond=addr(0xc4)))
+        chain = dict(CANDIDATE, staticsDiamond=addr(0xc4))
+        # The chain reports the candidate's Statics address, but the mined input initialized another one.
+        result = subprocess.run(
+            ["python3", "-I", str(FINALIZER), TX, str(self.candidate)],
+            env={**os.environ, "CAST_BIN": str(self.directory / "cast"), "FORGE_BIN": str(self.directory / "forge"),
+                 "FAKE_OUT": str(self.out), "ROBINHOOD_MAINNET": "unused-test-endpoint",
+                 "CANDIDATE": json.dumps(chain), "ARTIFACTS": json.dumps(ARTIFACTS), "ALTERNATE_INIT": ALTERNATE_INIT,
+                 "CREATION_INPUT": self.creation_input(CANDIDATE)},
+            capture_output=True, text=True,
+        )
+        self.assert_rejected(result, "Diamond creation input differs")
+
+    def test_facet_records_must_match_their_release_artifacts(self):
+        swapped = copy.deepcopy(CANDIDATE)
+        facets = swapped["facets"]
+        facets["OperatorFacet"], facets["RewardDepositFacet"] = facets["RewardDepositFacet"], facets["OperatorFacet"]
+        self.write_candidate(swapped)
+        # The chain agrees with the swapped records, so only the release artifacts expose the swap.
+        self.assert_rejected(self.run_command(chain=swapped), "selectors differ from its release artifact")
+
+    def test_runtime_code_must_match_its_release_artifact(self):
+        self.assert_rejected(self.run_command("wrong-runtime"), "OperatorFacet runtime code differs")
+
+    def test_release_artifacts_need_a_metadata_hash(self):
+        path = self.out / "OperatorFacet.sol" / "OperatorFacet.json"
+        stripped = artifact(0x15, ARTIFACTS["OperatorFacet"]["methodIdentifiers"], metadata=False)
+        path.write_text(json.dumps(stripped))
+        self.assert_rejected(self.run_command(), "metadata check")
 
 
 if __name__ == "__main__":
