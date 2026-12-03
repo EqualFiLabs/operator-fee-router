@@ -111,12 +111,18 @@ contract RouterDiamondHalmosTest is Test {
         vm.prank(AUTHORITY);
         (bool ok,) = address(router)
             .call(abi.encodeCall(IDiamondCut.diamondCut, (_cut(address(0), selector, 2), address(0), "")));
-        bytes4[] memory loupe = RouterSelectors.diamondLoupe();
-        for (uint256 i; i < loupe.length; ++i) {
-            assert(router.facetAddress(loupe[i]) != address(0));
-            if (selector == loupe[i]) assert(!ok);
-        }
+        // Unrolled: the runner's loop bound is 4 and there are five loupe selectors.
+        _assertStillRouted(IDiamondLoupe.facets.selector, selector, ok);
+        _assertStillRouted(IDiamondLoupe.facetFunctionSelectors.selector, selector, ok);
+        _assertStillRouted(IDiamondLoupe.facetAddresses.selector, selector, ok);
+        _assertStillRouted(IDiamondLoupe.facetAddress.selector, selector, ok);
+        _assertStillRouted(router.supportsInterface.selector, selector, ok);
         assert(router.supportsInterface(type(IDiamondLoupe).interfaceId));
+    }
+
+    function _assertStillRouted(bytes4 loupeSelector, bytes4 removed, bool removalSucceeded) private view {
+        assert(router.facetAddress(loupeSelector) != address(0));
+        if (removed == loupeSelector) assert(!removalSucceeded);
     }
 
     function check_FinalizationIsPermanent(address facet, bytes4 selector, uint8 action, address init) public {

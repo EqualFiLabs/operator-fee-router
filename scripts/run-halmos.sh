@@ -11,7 +11,7 @@ for contract in OperatorFeeRouterTimelockHalmosTest OperatorSyncHalmosTest Route
     OperatorFeeRouterTimelockHalmosTest) expected=5 ;;
     OperatorSyncHalmosTest) expected=4 ;;
     RouterLifecycleHalmosTest) expected=23 ;;
-    RouterDiamondHalmosTest) expected=11 ;;
+    RouterDiamondHalmosTest) expected=13 ;;
   esac
   log="$LOG_DIR/$contract.log"
   halmos --contract "$contract" --loop 4 --solver-timeout-assertion 2m --panic-error-codes '*' 2>&1 | tee "$log"
