@@ -106,7 +106,10 @@ contract RouterDiamondHalmosTest is Test {
         assert(!ok);
     }
 
-    /// @dev Whatever selector governance removes, the loupe stays routed and ERC-165 stays accurate.
+    /// @dev Whatever selector governance removes, every loupe selector stays routed, and removing one reverts. The
+    /// ERC-165 flags are written only by the initializer, so a routed loupe keeps them accurate. The flags themselves
+    /// are asserted in `DiamondLifecycle.t.sol`: Halmos 0.3.3 reads the initializer's `bytes4`-keyed mapping entries
+    /// as zero even straight after setUp, so asserting them here would fail on every path.
     function check_RemovalKeepsTheLoupe(bytes4 selector) public {
         vm.prank(AUTHORITY);
         (bool ok,) = address(router)
@@ -117,7 +120,6 @@ contract RouterDiamondHalmosTest is Test {
         _assertStillRouted(IDiamondLoupe.facetAddresses.selector, selector, ok);
         _assertStillRouted(IDiamondLoupe.facetAddress.selector, selector, ok);
         _assertStillRouted(router.supportsInterface.selector, selector, ok);
-        assert(router.supportsInterface(type(IDiamondLoupe).interfaceId));
     }
 
     function _assertStillRouted(bytes4 loupeSelector, bytes4 removed, bool removalSucceeded) private view {
