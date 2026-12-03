@@ -71,6 +71,15 @@ contract DeploymentTest is RouterFixture {
         deployment.diamond.finalize();
     }
 
+    function test_RejectsADeploymentThatCannotRegister() public {
+        vm.chainId(4_663);
+        registry.setActiveConsumer(address(0));
+        vm.expectRevert(
+            abi.encodeWithSelector(DeployOperatorFeeRouterDiamond.DeploymentMismatch.selector, "transfer tracking")
+        );
+        script.run();
+    }
+
     function test_RejectsOtherChains() public {
         vm.chainId(46_630);
         vm.expectRevert(abi.encodeWithSelector(DeployOperatorFeeRouterDiamond.WrongChain.selector, 46_630));

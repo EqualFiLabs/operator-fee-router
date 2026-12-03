@@ -77,6 +77,7 @@ elif a[0] == "call":
     elif signature == "finalized()(bool)": print("true" if mode == "finalized" else "false")
     elif signature == "maturityDelay()(uint64)": print("21600 [2.16e4]")
     elif signature == "staticsDiamond()(address)": print("0x" + "cc" * 20 if mode == "wrong-statics" else candidate["staticsDiamond"])
+    elif signature == "transferTrackingAvailable()(bool)": print("false" if mode == "tracking-unavailable" else "true")
     else: print(candidate[signature.split("(")[0]])
 else:
     sys.exit(2)
@@ -120,7 +121,8 @@ class DiamondManifestTest(unittest.TestCase):
     def test_failed_checks_preserve_existing_manifest(self):
         original = '{"previous": "confirmed deployment"}'
         for scenario in ("rpc-error", "wrong-chain", "reverted", "pending", "wrong-address", "wrong-code",
-                         "extra-facet", "wrong-selectors", "wrong-authority", "finalized", "wrong-statics"):
+                         "extra-facet", "wrong-selectors", "wrong-authority", "finalized", "wrong-statics",
+                         "tracking-unavailable"):
             with self.subTest(scenario=scenario):
                 self.destination.write_text(original)
                 result = self.run_command(scenario)

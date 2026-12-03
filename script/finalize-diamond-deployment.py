@@ -159,6 +159,8 @@ def verify(candidate, transaction):
     same(call(diamond, "maturityDelay()(uint64)"), MATURITY_DELAY, "maturity delay")
     for key in DEPENDENCIES:
         same(call(diamond, f"{key}()(address)"), candidate[key], key)
+    # A router that cannot take registrations never gets weight, so every deposit would revert.
+    same(call(diamond, "transferTrackingAvailable()(bool)"), "true", "transfer tracking availability")
     return {
         "transactionHash": transaction,
         "blockNumber": receipt["blockNumber"],

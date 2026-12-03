@@ -160,6 +160,8 @@ contract DeployOperatorFeeRouterDiamond is Script {
         if (diamond.operatorVault() != dependencies.operatorVault) revert DeploymentMismatch("vault");
         if (diamond.staticsDiamond() != dependencies.staticsDiamond) revert DeploymentMismatch("statics");
         if (diamond.rewardAssetCount() != 0 || diamond.totalEffectiveWeight() != 0) revert DeploymentMismatch("empty");
+        // Without live tracking no Operator can register, and without weight every deposit reverts.
+        if (!diamond.transferTrackingAvailable()) revert DeploymentMismatch("transfer tracking");
     }
 
     function _writeCandidate(Deployment memory deployment, Dependencies memory dependencies) internal virtual {
@@ -172,8 +174,8 @@ contract DeployOperatorFeeRouterDiamond is Script {
             vm.serializeBytes32(key, "codehash", deployment.facets[i].codehash);
             facetsJson = vm.serializeString("facets", key, vm.serializeString(key, "selectors", _hex(selectors[i])));
         }
+        // The block comes from the mined receipt when the final manifest is written, never from the simulation.
         vm.serializeUint(root, "chainId", block.chainid);
-        vm.serializeUint(root, "blockNumber", block.number);
         vm.serializeAddress(root, "diamond", address(deployment.diamond));
         vm.serializeBytes32(root, "diamondCodehash", address(deployment.diamond).codehash);
         vm.serializeAddress(root, "init", deployment.init);

@@ -50,8 +50,9 @@ forge script script/DeployOperatorFeeRouterDiamond.s.sol:DeployOperatorFeeRouter
 
 The script refuses any chain but 4663 and any authority other than the recorded router timelock with its 24-hour
 delay. It reads the deployment back through the Diamond (facet set, every selector, authority, dependencies, maturity
-delay, an empty asset list) before writing `deployments/4663/operator-fee-router-diamond.candidate.json`. A candidate
-is not deployment evidence. Add `--broadcast` once the simulation is clean.
+delay, an empty asset list, and `transferTrackingAvailable()`) before writing
+`deployments/4663/operator-fee-router-diamond.candidate.json`. A candidate is not deployment evidence and carries no
+block number; the finalizer takes it from the receipt. Add `--broadcast` once the simulation is clean.
 
 ## 5. Publish the final manifest
 
@@ -61,7 +62,7 @@ python3 -I script/finalize-diamond-deployment.py "<diamond-deployment-transactio
 
 The finalizer reads the network and checks the receipt, the Diamond address, all nine runtime code hashes, the
 installed facet set, every facet's selectors, the authority, the absence of a pending authority, the unfinalized
-state, the maturity delay and the dependencies. Only then does it write `deployments/4663/operator-fee-router-diamond.json`.
+state, the maturity delay, the dependencies and live transfer tracking. Only then does it write `deployments/4663/operator-fee-router-diamond.json`.
 A failed check leaves any previous manifest untouched.
 
 ## 6. Verify every contract
