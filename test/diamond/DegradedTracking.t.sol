@@ -58,6 +58,7 @@ contract DegradedTrackingTest is RouterFixture {
     function test_ConsumerSwitchStopsRegistrationButNotClaims() public {
         registry.setActiveConsumer(address(0));
         assertFalse(router.transferTrackingAvailable());
+        assertEq(router.eligibleAt(3), 0);
         vm.expectRevert(IRouterErrors.TransferTrackingUnavailable.selector);
         _register(3, carol);
         assertEq(_claim(1, token, alice), 50 ether);

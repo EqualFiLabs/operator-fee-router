@@ -233,7 +233,7 @@ enum RegistrationStatus { None, Valid, Stale }
 function registrationOf(uint256 id) external view returns (address owner, uint64 nonce, uint16 weight);
 function registrationStatus(uint256 id) external view returns (RegistrationStatus);
 function effectiveWeight(uint256 id) external view returns (uint256);
-function eligibleAt(uint256 id) external view returns (uint64);           // 0 when tracking not started
+function eligibleAt(uint256 id) external view returns (uint64);           // 0 while registration is closed
 function pendingOperatorRewards(uint256 id, address asset) external view returns (uint256); // 0 unless Valid
 function pendingOperatorRewardsAll(uint256 id) external view returns (address[] memory, uint256[] memory);
 function transferTrackingAvailable() external view returns (bool);

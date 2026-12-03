@@ -32,10 +32,9 @@ contract RouterViewFacet is IRouterViews {
     /// @notice Earliest time the Operator's current owner can register it; zero while tracking is unavailable.
     function eligibleAt(uint256 operatorId) external view returns (uint64) {
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
-        (bool ok, uint64 trackingStartedAt) = LibRegistration.readTrackingStart(l);
-        if (!ok || trackingStartedAt == 0) return 0;
-        uint64 lastTransferAt;
-        (ok,, lastTransferAt) = LibRegistration.readTransferState(l, operatorId);
+        (bool active, uint64 trackingStartedAt) = LibRegistration.trackingActive(l);
+        if (!active) return 0;
+        (bool ok,, uint64 lastTransferAt) = LibRegistration.readTransferState(l, operatorId);
         if (!ok) return 0;
         return LibRegistration.eligibleAt(l, trackingStartedAt, lastTransferAt);
     }
