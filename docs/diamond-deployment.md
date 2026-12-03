@@ -20,9 +20,9 @@ forge build --force
 bash scripts/check-metadata.sh
 ```
 
-The check reads forge's configured output directory and must report nine artifacts with an IPFS metadata hash. A
-missing or disabled metadata hash is a deployment blocker: fix the configuration and rebuild. Confirm that no profile, environment variable or CLI flag overrides
-`bytecode_hash = "ipfs"` or `cbor_metadata = true`.
+The check reads forge's configured output directory and must report nine artifacts with an IPFS metadata hash. A missing
+or disabled metadata hash is a deployment blocker: fix the configuration and rebuild. Confirm that no profile,
+environment variable or CLI flag overrides `bytecode_hash = "ipfs"` or `cbor_metadata = true`.
 
 ## 2. Retain verification inputs
 

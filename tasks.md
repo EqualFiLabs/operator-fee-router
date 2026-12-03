@@ -222,9 +222,14 @@ Each top-level group is one or two commits.
     - Details: `docs/diamond-architecture.md`, plus a `README.md` update explaining V1 and the Diamond router.
     - _Requirements: 16, 18_
 
-- [ ] 13. Release candidate review
-  - [ ] 13.1 Independent review of the committed candidate.
+- [x] 13. Release candidate review
+  - [x] 13.1 Independent review of the committed candidate.
   - [x] 13.2 Fix confirmed findings in separate commits, then rerun the affected suites and the release gates.
+  - [x] 13.3 Record the resulting rules in the specification.
+    - Details: batch registration forfeits every stale entry first (6.9); cuts never route to the Diamond or remove
+      the loupe (1.6, 1.7); reward-asset onboarding exclusions (4.7); the final manifest binds the creation
+      transaction and release build (19.6).
+    - _Requirements: 1.6, 1.7, 4.7, 6.9, 19.6_
 
 - [ ] 14. Final checkpoint: all tests, invariants, sizes, formatting and the metadata check pass, and formal results
   are summarized.

@@ -113,9 +113,10 @@ No keeper is required. Every transition is permissionless, and the party that be
 - the next owner's registration, or any registrant's sync, forfeits a stale registration and redistributes it;
 - the next deposit releases held forfeitures.
 
-Without a keeper, stale registrations wait until someone touches them. Their value is never lost, but it goes to
-whoever is registered when they are processed. A keeper is still useful: syncing registered Operators after
-activations and transfers keeps stored weights current and forfeitures prompt. Monitor `transferTrackingAvailable()`: it turns false whenever the nonce check is degraded.
+Without a keeper, stale registrations wait until someone touches them. Their value is never lost, but it goes to whoever
+is registered when they are processed. A keeper is still useful: syncing registered Operators after activations and
+transfers keeps stored weights current and forfeitures prompt. Monitor `transferTrackingAvailable()`: it turns false
+whenever the nonce check is degraded.
 
 ## Gas
 
