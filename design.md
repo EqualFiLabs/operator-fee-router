@@ -504,7 +504,7 @@ storage-layout test pins both slots and field offsets.
   | `registerOperator` | 130k | 211k | 1.82M |
   | `syncOperator` (upgrade) | 131k | 288k | 3.43M |
   | `syncOperator` (forfeit) | 104k | 241k | 2.98M |
-  | `claimOperatorRewards` | 148k | 148k | 148k |
+  | `claimOperatorRewards` | 147k | 147k | 147k |
   | `addRewards` | 92k | 92k | 92k |
 
   `MAX_OPERATOR_BATCH` is 32: a full batch fits comfortably at 4 assets (4.3M to register, 2.5M to forfeit). At the
