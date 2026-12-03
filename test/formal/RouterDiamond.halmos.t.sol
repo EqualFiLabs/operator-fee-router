@@ -11,6 +11,7 @@ import {RewardDepositFacet} from "../../src/diamond/facets/RewardDepositFacet.so
 import {RouterViewFacet} from "../../src/diamond/facets/RouterViewFacet.sol";
 import {OperatorFeeRouterInit} from "../../src/diamond/init/OperatorFeeRouterInit.sol";
 import {IDiamondCut} from "../../src/diamond/interfaces/IDiamondCut.sol";
+import {IDiamondLoupe} from "../../src/diamond/interfaces/IDiamondLoupe.sol";
 import {IOperatorFeeRouterDiamond} from "../../src/diamond/interfaces/IOperatorFeeRouterDiamond.sol";
 import {RouterSelectors} from "../../src/diamond/libraries/RouterSelectors.sol";
 import {OperatorFeeRouterDiamond} from "../../src/diamond/OperatorFeeRouterDiamond.sol";
@@ -92,6 +93,30 @@ contract RouterDiamondHalmosTest is Test {
         (bool ok,) = address(router)
             .call(abi.encodeCall(IDiamondCut.diamondCut, (_cut(facet, selector, action), address(0), "")));
         assert(!ok);
+    }
+
+    function check_TheDiamondIsNeverItsOwnFacet(bytes4 selector, bool replace) public {
+        vm.prank(AUTHORITY);
+        (bool ok,) = address(router)
+            .call(
+                abi.encodeCall(
+                    IDiamondCut.diamondCut, (_cut(address(router), selector, replace ? 1 : 0), address(0), "")
+                )
+            );
+        assert(!ok);
+    }
+
+    /// @dev Whatever selector governance removes, the loupe stays routed and ERC-165 stays accurate.
+    function check_RemovalKeepsTheLoupe(bytes4 selector) public {
+        vm.prank(AUTHORITY);
+        (bool ok,) = address(router)
+            .call(abi.encodeCall(IDiamondCut.diamondCut, (_cut(address(0), selector, 2), address(0), "")));
+        bytes4[] memory loupe = RouterSelectors.diamondLoupe();
+        for (uint256 i; i < loupe.length; ++i) {
+            assert(router.facetAddress(loupe[i]) != address(0));
+            if (selector == loupe[i]) assert(!ok);
+        }
+        assert(router.supportsInterface(type(IDiamondLoupe).interfaceId));
     }
 
     function check_FinalizationIsPermanent(address facet, bytes4 selector, uint8 action, address init) public {

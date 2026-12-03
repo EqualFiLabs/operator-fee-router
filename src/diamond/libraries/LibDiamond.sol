@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.38;
 
+import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {IDiamondCut} from "../interfaces/IDiamondCut.sol";
+import {IDiamondLoupe} from "../interfaces/IDiamondLoupe.sol";
 import {IRouterErrors} from "../interfaces/IRouterErrors.sol";
 import {FacetCut, FacetCutAction} from "../shared/RouterTypes.sol";
 
@@ -81,7 +83,7 @@ library LibDiamond {
     }
 
     function _add(DiamondStorage storage ds, address facet, bytes4[] memory selectors) private {
-        _enforceHasCode(facet);
+        _enforceFacet(facet);
         FacetData storage data = _facetDataFor(ds, facet);
         for (uint256 i; i < selectors.length; ++i) {
             bytes4 selector = selectors[i];
@@ -92,7 +94,7 @@ library LibDiamond {
     }
 
     function _replace(DiamondStorage storage ds, address facet, bytes4[] memory selectors) private {
-        _enforceHasCode(facet);
+        _enforceFacet(facet);
         for (uint256 i; i < selectors.length; ++i) {
             bytes4 selector = selectors[i];
             address oldFacet = ds.selectorData[selector].facet;
@@ -109,6 +111,7 @@ library LibDiamond {
         if (facet != address(0)) revert IRouterErrors.RemoveFacetMustBeZero(facet);
         for (uint256 i; i < selectors.length; ++i) {
             bytes4 selector = selectors[i];
+            if (_isLoupeSelector(selector)) revert IRouterErrors.LoupeSelectorRequired(selector);
             address oldFacet = ds.selectorData[selector].facet;
             if (oldFacet == address(0)) revert IRouterErrors.SelectorDoesNotExist(selector);
             _removeSelector(ds, oldFacet, selector);
@@ -157,6 +160,20 @@ library LibDiamond {
         _enforceHasCode(init);
         (bool success, bytes memory reason) = init.delegatecall(initCalldata);
         if (!success) revert IRouterErrors.InitializationFailed(reason);
+    }
+
+    /// @dev Routing a selector to the Diamond itself would make the fallback call itself until it runs out of gas.
+    function _enforceFacet(address facet) private view {
+        if (facet == address(this)) revert IRouterErrors.DiamondCannotBeFacet();
+        _enforceHasCode(facet);
+    }
+
+    /// @dev EIP-2535 requires the loupe and ERC-165 to stay callable. Their selectors can be replaced but never
+    /// removed, so the interface IDs registered at initialization stay accurate.
+    function _isLoupeSelector(bytes4 selector) private pure returns (bool) {
+        return selector == IDiamondLoupe.facets.selector || selector == IDiamondLoupe.facetFunctionSelectors.selector
+            || selector == IDiamondLoupe.facetAddresses.selector || selector == IDiamondLoupe.facetAddress.selector
+            || selector == IERC165.supportsInterface.selector;
     }
 
     function _enforceHasCode(address target) private view {

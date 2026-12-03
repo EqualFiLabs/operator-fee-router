@@ -150,6 +150,11 @@ fallback() external payable;  // reverts if msg.value != 0; FunctionNotFound for
 function diamondCut(FacetCut[] calldata cuts, address init, bytes calldata data) external; // authority; reverts CutsDisabled after finalize
 ```
 
+- Add and Replace reject the Diamond's own address (`DiamondCannotBeFacet`): the fallback would call itself until it
+  ran out of gas, and no later cut could run. (Req 1.6)
+- Remove rejects the four loupe selectors and `supportsInterface` (`LoupeSelectorRequired`), so the ERC-165 IDs
+  registered at initialization stay accurate. Replace is allowed. (Req 1.7)
+
 ### `DiamondLoupeFacet`
 
 ```solidity
@@ -441,6 +446,7 @@ storage-layout test pins both slots and field offsets.
 | 15 | Degraded liveness | When the transfer view reverts, claims by owner-valid registrations succeed and registrations revert. | 14.1, 14.2 |
 | 16 | Zero-weight hold | When `totalWeight == 0`, forfeitures add to the Held Forfeiture and the index does not move. The next distribution with nonzero weight drains the whole Held Forfeiture. | 8.3, 8.6 |
 | 17 | Batch isolation | Forfeitures triggered by a batch registration accrue only to Registrations that existed before the batch. | 6.9 |
+| 18 | Inspectable Diamond | No cut routes a selector to the Diamond itself, and no cut removes a loupe or ERC-165 selector. | 1.6, 1.7 |
 
 ## Error Handling
 
@@ -451,7 +457,7 @@ storage-layout test pins both slots and field offsets.
 - initialization: `AlreadyInitialized`, `ZeroAddress`, `AddressHasNoCode`, `InvalidCollectionSize`,
   `InvalidCollectionVault`, `InvalidCollectionRegistry`, `InvalidRegistryCollection`, `InvalidStaticsCollection`,
   `InvalidStaticsVault`;
-- Diamond: `FunctionNotFound`, `NativeAssetUnsupported`;
+- Diamond: `FunctionNotFound`, `NativeAssetUnsupported`, `DiamondCannotBeFacet`, `LoupeSelectorRequired`;
 - reward assets: `RewardAssetAlreadyRegistered`, `RewardAssetNotRegistered`, `RewardAssetDisabled`,
   `RewardAssetPermanentlyDeregistered`, `RewardAssetNotClaimOnly`, `RewardAssetLimitReached`,
   `UnsupportedRewardAssetDecimals`;
@@ -500,7 +506,7 @@ New tests go in `test/diamond/`. V1 tests stay as they are.
 | File | Covers |
 |---|---|
 | `Fixture.sol`, `mocks/` | Mock collection, registry (with `activeConsumer`) and transfer source (settable nonce, revert, malformed return). Tokens: standard, fee-on-transfer, rebasing, reentrant, false-returning, 19 decimals. |
-| `DiamondLifecycle.t.sol` | Constructor cut, loupe, ERC-165, authority cut-only, finalize latch, renounce gating, authority handover. (1, 2) |
+| `DiamondLifecycle.t.sol` | Constructor cut, loupe, ERC-165, authority cut-only, self-facet and loupe-removal rejection, finalize latch, renounce gating, authority handover. (1, 2) |
 | `Initialization.t.sol` | Each Req 3 revert, re-init through a later cut. (3) |
 | `RewardAssets.t.sol` | Cap of 64 with slot reuse, decimals, enable/disable, deregistration expiry, surplus recovery, proposer path, fail-closed. (4, 12) |
 | `Deposits.t.sol` | Exact transfer, zero weight, `uint96` cap, index remainder carry, Held Forfeiture merge, deposit locality. (5, 8.3, 8.6) |
@@ -520,7 +526,8 @@ Formal verification:
 
 - Port V1's Certora accounting, conservation and settlement-math specs to a single-contract harness over the new
   libraries (Properties 1–3, 7, 12).
-- Add bounded Halmos properties for the finalize latch, the validity predicate and registration gating.
+- Add bounded Halmos properties for the finalize latch, the cut guards, the validity predicate and registration
+  gating.
 - Commit only a results summary.
 
 ## External Changes (outside this repository)

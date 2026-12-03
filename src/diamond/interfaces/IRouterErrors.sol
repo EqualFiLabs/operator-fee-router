@@ -23,6 +23,8 @@ interface IRouterErrors {
     error SelectorDoesNotExist(bytes4 selector);
     error SelectorUnchanged(bytes4 selector);
     error RemoveFacetMustBeZero(address facet);
+    error DiamondCannotBeFacet();
+    error LoupeSelectorRequired(bytes4 selector);
     error UnexpectedInitializationData();
     error EmptyInitializationData();
     error InitializationFailed(bytes reason);

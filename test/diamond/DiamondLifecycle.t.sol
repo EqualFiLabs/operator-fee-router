@@ -2,6 +2,7 @@
 pragma solidity 0.8.38;
 
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+import {DiamondLoupeFacet} from "../../src/diamond/facets/DiamondLoupeFacet.sol";
 import {IDiamondCut} from "../../src/diamond/interfaces/IDiamondCut.sol";
 import {IDiamondLoupe} from "../../src/diamond/interfaces/IDiamondLoupe.sol";
 import {IRouterErrors} from "../../src/diamond/interfaces/IRouterErrors.sol";
@@ -125,6 +126,44 @@ contract DiamondLifecycleTest is RouterFixture {
         vm.expectRevert(IRouterErrors.EmptyInitializationData.selector);
         router.diamondCut(_extraCut(extra, FacetCutAction.Add), address(initializer), "");
         vm.stopPrank();
+    }
+
+    function test_DiamondCannotBeItsOwnFacet() public {
+        vm.startPrank(address(authority));
+        vm.expectRevert(IRouterErrors.DiamondCannotBeFacet.selector);
+        router.diamondCut(_extraCut(address(router), FacetCutAction.Add), address(0), "");
+
+        FacetCut[] memory cuts = _extraCut(address(router), FacetCutAction.Replace);
+        cuts[0].functionSelectors[0] = IDiamondCut.diamondCut.selector;
+        vm.expectRevert(IRouterErrors.DiamondCannotBeFacet.selector);
+        router.diamondCut(cuts, address(0), "");
+        vm.stopPrank();
+
+        // Cuts still work afterwards.
+        address extra = address(new ExtraFacet());
+        vm.prank(address(authority));
+        router.diamondCut(_extraCut(extra, FacetCutAction.Add), address(0), "");
+        assertEq(ExtraFacet(address(router)).extraValue(), 1);
+    }
+
+    function test_LoupeCanBeReplacedButNotRemoved() public {
+        bytes4[] memory loupe = RouterSelectors.diamondLoupe();
+        for (uint256 i; i < loupe.length; ++i) {
+            FacetCut[] memory cuts = _extraCut(address(0), FacetCutAction.Remove);
+            cuts[0].functionSelectors[0] = loupe[i];
+            vm.expectRevert(abi.encodeWithSelector(IRouterErrors.LoupeSelectorRequired.selector, loupe[i]));
+            vm.prank(address(authority));
+            router.diamondCut(cuts, address(0), "");
+        }
+        assertTrue(router.supportsInterface(type(IDiamondLoupe).interfaceId));
+
+        address replacement = address(new DiamondLoupeFacet());
+        FacetCut[] memory replace = new FacetCut[](1);
+        replace[0] = FacetCut(replacement, FacetCutAction.Replace, loupe);
+        vm.prank(address(authority));
+        router.diamondCut(replace, address(0), "");
+        assertEq(router.facetAddress(IDiamondLoupe.facets.selector), replacement);
+        assertTrue(router.supportsInterface(type(IDiamondLoupe).interfaceId));
     }
 
     function test_FinalizeDisablesCutsPermanently() public {

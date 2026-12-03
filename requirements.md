@@ -62,6 +62,8 @@ before Finalization can be fixed without redeploying or migrating balances.
 4. WHEN a cut executes, THE Router Diamond SHALL emit the EIP-2535 `DiamondCut` event.
 5. THE Router Diamond SHALL hand over Authority in two steps (nominate, then accept) and SHALL allow the current
    Authority to cancel a nomination.
+6. IF a cut would route a selector to the Router Diamond's own address, THEN the cut SHALL revert.
+7. IF a cut would remove a loupe or ERC-165 selector, THEN the cut SHALL revert. Those selectors MAY be replaced.
 
 ### Requirement 2: Permanent Finalization
 
