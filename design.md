@@ -471,16 +471,28 @@ storage-layout test pins both slots and field offsets.
 **Failure modes:**
 
 - **Statics view reverts or is removed.** New registrations stop. Claims and syncs continue on the owner and multiplier
-  checks. A sell-and-buy-back during that window goes undetected only when the token was never activated.
-- **Statics stops being the registry's active consumer.** Nonces freeze. Existing registrations stay valid while the
-  owner and multiplier match, and new registrations stop. Pointing the router at a different Statics Diamond requires a
-  cut before Finalization. After Finalization, registration would stay closed for good. **Operational rule:** finalize
-  only once the Statics consumer arrangement is settled.
+  checks.
+- **Statics stops being the registry's active consumer.** Nonces freeze: the view still answers, with the last nonce it
+  recorded. Existing registrations stay valid while the owner and multiplier match, and new registrations stop.
+  Pointing the router at a different Statics Diamond requires a cut before Finalization. After Finalization,
+  registration would stay closed for good. **Operational rule:** finalize only once the Statics consumer arrangement
+  is settled.
+- **What either mode leaves undetected.** While the nonce is unreadable or frozen, only the multiplier check catches a
+  sell-and-buy-back, because a transfer resets activation to the base multiplier of 10,000. A round trip of a
+  registration whose stored Weight is 10,000 therefore goes undetected. That covers Operators never activated and
+  Operators activated after registering but not synced or claimed since. Any sync or claim after an activation raises
+  the stored Weight and closes the gap. Both modes need a Statics upgrade, consumer migration or Statics fault, and
+  `transferTrackingAvailable()` reports false throughout, so it is the signal to monitor.
 - **Statics nonce reset by a faulty Statics upgrade.** Every registration becomes stale. Value is preserved: processing
   moves it to the index and to the Held Forfeiture. Req 18.2 forbids such an upgrade.
 - **Total Weight reaches zero.** Deposits revert (Req 5.3). Bonanza's and Rooms' readiness checks both require nonzero
   weight, so new rounds can't open until someone registers. **Launch rule:** register at least one matured Operator
   before pointing either game at the router.
+- **A reward token's issuer burns or seizes the router's balance.** The asset becomes undercollateralized, and
+  deposits are still accepted into it. Req 4.7 excludes such tokens; if one is registered anyway, governance disables
+  its deposits.
+- **A reward token reachable through a second address.** `recoverSurplus` on the second address sees the registered
+  asset's backing as surplus. Req 4.7 excludes such tokens, and only the Authority can recover surplus.
 - **A reward token stops honouring transfers.** Claims for that asset revert, while other assets are unaffected.
   Governance disables the token, then deregisters it, which expires its liability. Sync and forfeiture still iterate
   the asset but make no token calls.

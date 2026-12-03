@@ -85,7 +85,9 @@ fully verified.
 
 ## 7. Configure and open
 
-1. A timelock proposer registers the reward assets (for example USDG and WETH).
+1. A timelock proposer registers the reward assets (for example USDG and WETH). Register only exact-transfer,
+   non-rebasing ERC-20s whose issuer cannot burn or seize the router's balance and whose balances cannot move
+   through a second address. Confirm whether USDG's issuer can wipe a frozen holder's balance, and record the decision.
 2. At least one Operator owner registers a matured Operator, so `totalEffectiveWeight()` is nonzero.
 3. Repoint Bonanza and Rooms to the Diamond through their own governance. Bonanza's BONANZA reward asset also needs
    the router approved as a BONANZA consumer.
@@ -99,3 +101,10 @@ fully verified.
 - formal and invariant results for the deployed commit are recorded.
 
 After finalization the timelock keeps asset management, surplus recovery, the maturity delay and authority handover.
+
+## 9. Operate
+
+- Monitor `transferTrackingAvailable()`. It turns false if the Statics view stops answering or Statics stops being the
+  registry's active consumer; while it is false, new registrations revert and a round trip of a base-weight
+  registration goes undetected.
+- A keeper is optional. If one runs, it syncs registered Operators after activations and transfers.

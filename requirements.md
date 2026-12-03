@@ -119,6 +119,9 @@ tokens the protocol accepts carry liabilities.
 5. THE Authority SHALL be able to deregister a Reward Asset only while its deposits are disabled.
 6. WHEN a Reward Asset is deregistered, its remaining liability SHALL expire and become recoverable surplus, and its
    slot SHALL become free.
+7. Before registering a Reward Asset, THE Asset Manager SHALL confirm that its issuer cannot reduce the router's
+   balance without a transfer from the router, and that its balances cannot be moved through a second contract
+   address. The Router Diamond cannot detect either property.
 
 ### Requirement 5: Reward Deposits
 
