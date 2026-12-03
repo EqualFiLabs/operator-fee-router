@@ -192,7 +192,7 @@ Each top-level group is one or two commits.
   - [x] 10.3 Results summary
     - Details: a summary section in `docs/formal-verification-results.md`. Raw artifacts are not committed.
 
-- [ ] 11. Checkpoint: CI is green on the branch and the formal results are recorded. Ask if questions come up.
+- [x] 11. Checkpoint: CI is green on the branch and the formal results are recorded. Ask if questions come up.
 
 - [x] 12. Deployment tooling and docs
   - [x] 12.1 `script/DeployOperatorFeeRouterDiamond.s.sol`
@@ -231,7 +231,7 @@ Each top-level group is one or two commits.
       transaction and release build (19.6).
     - _Requirements: 1.6, 1.7, 4.7, 6.9, 19.6_
 
-- [ ] 14. Final checkpoint: all tests, invariants, sizes, formatting and the metadata check pass, and formal results
+- [x] 14. Final checkpoint: all tests, invariants, sizes, formatting and the metadata check pass, and formal results
   are summarized.
 
 ## External Changes (tracked outside this repository)
