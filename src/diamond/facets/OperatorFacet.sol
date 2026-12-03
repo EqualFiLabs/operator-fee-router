@@ -20,15 +20,24 @@ import {RouterModifiers} from "./RouterModifiers.sol";
 contract OperatorFacet is IOperators, RouterModifiers {
     function registerOperator(uint256 operatorId) external nonReentrant {
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
-        _register(l, operatorId, _requireTracking(l));
+        (uint64 nonce, uint16 weight) = _prepareRegistration(l, operatorId, _requireTracking(l));
+        _register(l, operatorId, nonce, weight);
     }
 
+    /// @notice Registers several Operators. Every stale registration in the batch is forfeited before any new
+    /// registration starts, so the batch never shares in the forfeitures it triggers.
     function registerOperators(uint256[] calldata operatorIds) external nonReentrant {
-        _requireBatch(operatorIds.length);
+        uint256 count = operatorIds.length;
+        _requireBatch(count);
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
         uint64 trackingStartedAt = _requireTracking(l);
-        for (uint256 i; i < operatorIds.length; ++i) {
-            _register(l, operatorIds[i], trackingStartedAt);
+        uint64[] memory nonces = new uint64[](count);
+        uint16[] memory weights = new uint16[](count);
+        for (uint256 i; i < count; ++i) {
+            (nonces[i], weights[i]) = _prepareRegistration(l, operatorIds[i], trackingStartedAt);
+        }
+        for (uint256 i; i < count; ++i) {
+            _register(l, operatorIds[i], nonces[i], weights[i]);
         }
     }
 
@@ -101,8 +110,16 @@ contract OperatorFacet is IOperators, RouterModifiers {
         }
     }
 
-    function _register(LibRouterStorage.Layout storage l, uint256 operatorId, uint64 trackingStartedAt) private {
-        (bool ok, uint64 nonce, uint64 lastTransferAt) = LibRegistration.readTransferState(l, operatorId);
+    /// @dev Checks every registration rule and forfeits a stale registration, without creating the new one.
+    /// @return nonce The live Transfer Nonce to record.
+    /// @return weight The live multiplier to record as Weight.
+    function _prepareRegistration(LibRouterStorage.Layout storage l, uint256 operatorId, uint64 trackingStartedAt)
+        private
+        returns (uint64 nonce, uint16 weight)
+    {
+        bool ok;
+        uint64 lastTransferAt;
+        (ok, nonce, lastTransferAt) = LibRegistration.readTransferState(l, operatorId);
         if (!ok) revert TransferTrackingUnavailable();
 
         address owner = LibRegistration.readOwner(l, operatorId);
@@ -118,8 +135,14 @@ contract OperatorFacet is IOperators, RouterModifiers {
             if (current == RegistrationStatus.Valid) revert AlreadyRegistered(operatorId);
             LibRegistration.forfeit(l, operatorId, existing);
         }
+        weight = LibRegistration.readMultiplier(l, operatorId);
+    }
 
-        LibRegistration.register(l, operatorId, owner, nonce, LibRegistration.readMultiplier(l, operatorId));
+    /// @dev The caller was checked as the owner when preparing. A repeated ID in a batch finds the registration
+    /// created by its first occurrence.
+    function _register(LibRouterStorage.Layout storage l, uint256 operatorId, uint64 nonce, uint16 weight) private {
+        if (l.registrations[operatorId].weight != 0) revert AlreadyRegistered(operatorId);
+        LibRegistration.register(l, operatorId, msg.sender, nonce, weight);
     }
 
     function _sync(LibRouterStorage.Layout storage l, uint256 operatorId) private returns (SyncResult) {

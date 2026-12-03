@@ -149,6 +149,63 @@ contract RegistrationTest is RouterFixture {
         vm.stopPrank();
     }
 
+    /// @dev Three equal Operators share 120; Bob buys two and re-registers both in one batch. Both forfeitures go to
+    /// Carol, the only registration that existed before the batch.
+    function test_BatchForfeitsEveryStaleEntryBeforeRegistering() public {
+        _giveAndRegister(1, alice);
+        _giveAndRegister(2, alice);
+        _giveAndRegister(3, carol);
+        _deposit(token, 120 ether);
+        collection.transfer(1, bob);
+        collection.transfer(2, bob);
+        _mature();
+
+        vm.prank(bob);
+        router.registerOperators(_ids(1, 2));
+        assertEq(router.pendingOperatorRewards(1, address(token)), 0);
+        assertEq(router.pendingOperatorRewards(2, address(token)), 0);
+        assertEq(router.pendingOperatorRewards(3, address(token)), 120 ether);
+        assertEq(router.totalEffectiveWeight(), 30_000);
+    }
+
+    function test_BatchEmitsEveryForfeitureBeforeAnyRegistration() public {
+        _giveAndRegister(1, alice);
+        _giveAndRegister(2, alice);
+        _giveAndRegister(3, carol);
+        collection.transfer(1, bob);
+        collection.transfer(2, bob);
+        _mature();
+
+        vm.expectEmit(address(router));
+        emit IRouterEvents.OperatorRegistrationForfeited(1, alice, 1, 10_000, 20_000);
+        vm.expectEmit(address(router));
+        emit IRouterEvents.OperatorRegistrationForfeited(2, alice, 1, 10_000, 10_000);
+        vm.expectEmit(address(router));
+        emit IRouterEvents.OperatorRegistered(1, bob, 2, 10_000, 20_000);
+        vm.expectEmit(address(router));
+        emit IRouterEvents.OperatorRegistered(2, bob, 2, 10_000, 30_000);
+        vm.prank(bob);
+        router.registerOperators(_ids(1, 2));
+    }
+
+    function test_BatchRejectsARepeatedOperator() public {
+        _give(1, alice);
+        _mature();
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(IRouterErrors.AlreadyRegistered.selector, 1));
+        router.registerOperators(_ids(1, 1));
+
+        // A repeated stale entry is forfeited once, then rejected; the whole batch reverts.
+        _register(1, alice);
+        collection.transfer(1, bob);
+        _mature();
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(IRouterErrors.AlreadyRegistered.selector, 1));
+        router.registerOperators(_ids(1, 1));
+        (address owner,,) = router.registrationOf(1);
+        assertEq(owner, alice);
+    }
+
     function test_RejectsOutOfRangeMultiplier() public {
         _give(1, alice);
         _mature();

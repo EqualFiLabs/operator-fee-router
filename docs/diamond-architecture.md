@@ -58,6 +58,8 @@ round trip of an activated Operator is caught even when the nonce cannot be read
 during a Statics outage is not detectable from current state; the nonce check resumes once the view answers.
 
 Claims, syncs and re-registration check validity before acting. Anyone can sync an Operator or a batch of up to 32.
+A batch registration processes every stale entry before it creates any registration, so the batch never shares in the
+forfeitures it triggers.
 A stale registration is settled at its stored weight, every unclaimed amount is forfeited, its weight is removed and
 the registration is deleted. Forfeited value is indexed across the remaining registered weight; the forfeited
 Operator's checkpoint moves after that index increase, so neither it nor its next registration shares in its own

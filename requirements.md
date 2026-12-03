@@ -155,6 +155,8 @@ credited immediately.
    every Reward Asset.
 8. THE Router Diamond SHALL support registering several Operators in one call, up to a maximum batch size set in the
    design.
+9. WHEN a batch registration includes Stale Registrations, THE Router Diamond SHALL process all of them before
+   creating any Registration in that batch, so no Registration created by the batch shares in those forfeitures.
 
 ### Requirement 7: Registration Validity
 

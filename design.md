@@ -217,6 +217,10 @@ function claimOperatorRewardsBatch(uint256[] calldata operatorIds, address[] cal
     external returns (uint256[] memory amountsPerAsset);                         // ≤ MAX_OPERATOR_BATCH ops
 ```
 
+- **Batch registration:**
+  - Checks every entry and processes each Stale Registration first, then creates all the Registrations.
+  - Forfeitures the batch triggers go only to Registrations that existed before it.
+  - A repeated ID reverts with `AlreadyRegistered`.
 - **Single claim:**
   - A stale registration is processed and the call returns 0 without reverting.
   - On a valid registration, the caller must be the stored owner. A zero amount reverts with `NoRewards`.
@@ -436,6 +440,7 @@ storage-layout test pins both slots and field offsets.
 | 14 | Deposit locality | `addRewards` writes only the asset's book. | 5.7 |
 | 15 | Degraded liveness | When the transfer view reverts, claims by owner-valid registrations succeed and registrations revert. | 14.1, 14.2 |
 | 16 | Zero-weight hold | When `totalWeight == 0`, forfeitures add to the Held Forfeiture and the index does not move. The next distribution with nonzero weight drains the whole Held Forfeiture. | 8.3, 8.6 |
+| 17 | Batch isolation | Forfeitures triggered by a batch registration accrue only to Registrations that existed before the batch. | 6.9 |
 
 ## Error Handling
 
@@ -499,7 +504,7 @@ New tests go in `test/diamond/`. V1 tests stay as they are.
 | `Initialization.t.sol` | Each Req 3 revert, re-init through a later cut. (3) |
 | `RewardAssets.t.sol` | Cap of 64 with slot reuse, decimals, enable/disable, deregistration expiry, surplus recovery, proposer path, fail-closed. (4, 12) |
 | `Deposits.t.sol` | Exact transfer, zero weight, `uint96` cap, index remainder carry, Held Forfeiture merge, deposit locality. (5, 8.3, 8.6) |
-| `Registration.t.sol` | Owner-only (approved operator rejected), vault, maturity boundaries using `lastTransferAt` and tracking start, delay changes, batch limit, stale re-registration. (6, 13) |
+| `Registration.t.sol` | Owner-only (approved operator rejected), vault, maturity boundaries using `lastTransferAt` and tracking start, delay changes, batch limit, stale re-registration, batch forfeiture ordering and repeated IDs. (6, 13) |
 | `Validity.t.sol` | Sale, round trip (nonce), round trip with the view down (multiplier), `recoverToVault`, tier upgrade, multiplier drop, keeper batch sync. (7, 8, 9) |
 | `Claims.t.sol` | Single and batch claims, stale returns zero, receiver rules, `NoRewards`, aggregated transfers. (10) |
 | `DegradedTracking.t.sol` | Consumer switched, view reverts, malformed data, recovery. (14) |
