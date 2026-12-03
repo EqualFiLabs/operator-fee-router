@@ -291,7 +291,8 @@ The initializer:
   - `trackingAvailable()`;
   - `status(id) → (RegistrationStatus, uint16 liveMultiplier)`;
   - `register`, `upgrade`, `forfeit`.
-- **`LibExactTransfer`:** `pullExact` and `pushExact` with V1 balance-delta checks.
+- **`LibExactTransfer`:** `pullExact` and `pushExact` with V1 balance-delta checks. `addRewards` updates the index and
+  liability before it pulls, so a token callback during the pull never sees the deposit as surplus.
 
 **Validity predicate** (Req 7.1, 14.2):
 
@@ -509,7 +510,7 @@ New tests go in `test/diamond/`. V1 tests stay as they are.
 | `DiamondLifecycle.t.sol` | Constructor cut, loupe, ERC-165, authority cut-only, self-facet and loupe-removal rejection, finalize latch, renounce gating, authority handover. (1, 2) |
 | `Initialization.t.sol` | Each Req 3 revert, re-init through a later cut. (3) |
 | `RewardAssets.t.sol` | Cap of 64 with slot reuse, decimals, enable/disable, deregistration expiry, surplus recovery, proposer path, fail-closed. (4, 12) |
-| `Deposits.t.sol` | Exact transfer, zero weight, `uint96` cap, index remainder carry, Held Forfeiture merge, deposit locality. (5, 8.3, 8.6) |
+| `Deposits.t.sol` | Exact transfer, zero weight, `uint96` cap, index remainder carry, Held Forfeiture merge, deposit locality, surplus seen by a token callback. (5, 8.3, 8.6) |
 | `Registration.t.sol` | Owner-only (approved operator rejected), vault, maturity boundaries using `lastTransferAt` and tracking start, delay changes, batch limit, stale re-registration, batch forfeiture ordering and repeated IDs. (6, 13) |
 | `Validity.t.sol` | Sale, round trip (nonce), round trip with the view down (multiplier), `recoverToVault`, tier upgrade, multiplier drop, keeper batch sync. (7, 8, 9) |
 | `Claims.t.sol` | Single and batch claims, stale returns zero, receiver rules, `NoRewards`, aggregated transfers. (10) |

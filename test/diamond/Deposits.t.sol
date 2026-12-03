@@ -2,6 +2,7 @@
 pragma solidity 0.8.38;
 
 import {OperatorFeeRouter} from "../../src/OperatorFeeRouter.sol";
+import {IOperatorFeeRouterDiamond} from "../../src/diamond/interfaces/IOperatorFeeRouterDiamond.sol";
 import {IRouterErrors} from "../../src/diamond/interfaces/IRouterErrors.sol";
 import {IRouterEvents} from "../../src/diamond/interfaces/IRouterEvents.sol";
 import {LibRewards} from "../../src/diamond/libraries/LibRewards.sol";
@@ -29,12 +30,57 @@ contract V1SettlementHarness is OperatorFeeRouter {
     }
 }
 
+/// @dev Reads the router's surplus for itself from inside `transferFrom`, after the router has been credited.
+contract SurplusProbeToken is MockERC20 {
+    address public router;
+    uint256 public observedSurplus = type(uint256).max;
+
+    constructor() MockERC20("Probe", "PRB") {}
+
+    function setRouter(address router_) external {
+        router = router_;
+    }
+
+    function transferFrom(address from, address to, uint256 value) public override returns (bool) {
+        bool result = super.transferFrom(from, to, value);
+        if (router != address(0)) observedSurplus = IOperatorFeeRouterDiamond(router).availableSurplus(address(this));
+        return result;
+    }
+}
+
 contract DepositsTest is RouterFixture {
     MockERC20 internal token;
 
     function setUp() public override {
         super.setUp();
         token = _newToken();
+    }
+
+    function test_TokenCallbackNeverSeesTheDepositAsSurplus() public {
+        SurplusProbeToken probe = new SurplusProbeToken();
+        vm.prank(address(authority));
+        router.registerRewardAsset(address(probe));
+        _giveAndRegister(1, alice);
+        probe.setRouter(address(router));
+        probe.mint(contributor, 50 ether);
+        vm.startPrank(contributor);
+        probe.approve(address(router), 50 ether);
+        router.addRewards(address(probe), 50 ether);
+        vm.stopPrank();
+        assertEq(probe.observedSurplus(), 0);
+        assertEq(router.rewardBook(address(probe)).liability, 50 ether);
+    }
+
+    function test_FailedPullLeavesNoAccounting() public {
+        _giveAndRegister(1, alice);
+        token.mint(contributor, 10 ether);
+        vm.prank(contributor);
+        vm.expectRevert();
+        router.addRewards(address(token), 10 ether);
+        RewardBook memory book = router.rewardBook(address(token));
+        assertEq(book.liability, 0);
+        assertEq(book.totalAdded, 0);
+        assertEq(book.indexRay, 0);
     }
 
     function test_RevertsWithoutRegisteredWeight() public {

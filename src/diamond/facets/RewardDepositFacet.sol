@@ -22,10 +22,12 @@ contract RewardDepositFacet is IRewardDeposits, RouterModifiers {
         uint256 denominator = l.totalWeight;
         if (denominator == 0) revert ZeroEffectiveWeight();
 
-        LibExactTransfer.pullExact(asset, msg.sender, amount);
+        // Account first: a token callback during the pull never sees the deposit as surplus, and a failed or inexact
+        // pull reverts the whole deposit.
         LibRewards.distribute(l, asset, book, amount, 0);
         book.totalAdded += amount;
         book.liability = liability + amount;
+        LibExactTransfer.pullExact(asset, msg.sender, amount);
         emit RewardsAdded(msg.sender, asset, amount, denominator, book.indexRay);
     }
 
