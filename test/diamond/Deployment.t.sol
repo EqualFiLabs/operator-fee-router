@@ -5,18 +5,25 @@ import {DeployOperatorFeeRouterDiamond} from "../../script/DeployOperatorFeeRout
 import {OperatorFeeRouterTimelock} from "../../src/OperatorFeeRouterTimelock.sol";
 import {RouterFixture} from "./Fixture.sol";
 
-/// @dev Points the script at the fixture's mock Statics system and keeps it from writing deployment evidence.
+/// @dev Points the script at the fixture's mock Statics system and keeps it from writing deployment evidence. The
+/// deployer is set directly: the process environment is shared with test suites running in parallel.
 contract DeployDiamondHarness is DeployOperatorFeeRouterDiamond {
     Dependencies internal mocked;
+    address internal deployer;
     bool internal skipAuthorityCheck;
 
-    function setMocks(Dependencies memory dependencies) external {
+    function setMocks(Dependencies memory dependencies, address deployer_) external {
         mocked = dependencies;
+        deployer = deployer_;
         skipAuthorityCheck = true;
     }
 
     function checkAuthority(address authority) external view {
         _checkAuthority(authority);
+    }
+
+    function _deployer() internal view override returns (address) {
+        return deployer;
     }
 
     function _dependencies() internal view override returns (Dependencies memory) {
@@ -42,9 +49,9 @@ contract DeploymentTest is RouterFixture {
         script.setMocks(
             DeployOperatorFeeRouterDiamond.Dependencies(
                 address(collection), address(registry), address(vault), address(statics), address(authority)
-            )
+            ),
+            deployer
         );
-        vm.setEnv("OPERATOR_ROUTER_DEPLOYER", vm.toString(deployer));
     }
 
     function test_DeploysVerifiedDiamondFromDeployerWithoutPower() public {

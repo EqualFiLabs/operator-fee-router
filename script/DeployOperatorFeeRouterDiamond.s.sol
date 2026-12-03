@@ -61,7 +61,7 @@ contract DeployOperatorFeeRouterDiamond is Script {
 
     function run() external returns (Deployment memory deployment) {
         if (block.chainid != ROBINHOOD_CHAIN_ID) revert WrongChain(block.chainid);
-        address deployer = vm.envAddress("OPERATOR_ROUTER_DEPLOYER");
+        address deployer = _deployer();
         if (deployer == address(0)) revert ZeroAddress();
 
         Dependencies memory dependencies = _dependencies();
@@ -73,6 +73,10 @@ contract DeployOperatorFeeRouterDiamond is Script {
 
         _verify(deployment, dependencies);
         _writeCandidate(deployment, dependencies);
+    }
+
+    function _deployer() internal view virtual returns (address) {
+        return vm.envAddress("OPERATOR_ROUTER_DEPLOYER");
     }
 
     function _dependencies() internal view virtual returns (Dependencies memory) {
