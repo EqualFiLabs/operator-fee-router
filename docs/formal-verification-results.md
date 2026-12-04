@@ -1,6 +1,63 @@
 # Formal verification summary
 
-## Router Diamond — December 3, 2026
+## Router Diamond — December 3, 2026, finalization safeguards
+
+Both provers ran on commit `5ea5cee0f8f9699cbabfe00caa2bd25c455488a6`. Solidity 0.8.38+commit.1835d247, Cancun,
+optimizer 200 runs, via IR disabled, metadata hash `ipfs` with CBOR. Halmos 0.3.3 and certora-cli 8.18.0 ran on a
+dedicated verification host with Foundry 1.7.1, the toolchain CI pins. Foundry 1.7.1 and 1.9.0 builds produce
+identical runtime bytecode for every release contract:
+
+| Contract | Runtime code hash |
+|---|---|
+| `OperatorFeeRouterDiamond` | `0x8b02f5784a2616ec1094237ed248bc350b10c47f7c28f9d0008c51e10d924eb2` |
+| `OperatorFeeRouterInit` | `0x0fc25f0cf2006b26a34d69214c865922381d00337732025c0bb37eee312f0035` |
+| `DiamondCutFacet` | `0x5507d2804f75680bedfba10fac873d48c30a35e6f305f33c8b7ad2a5c2d6e607` |
+| `DiamondLoupeFacet` | `0xb6532d0a091d42fbe2459cb74f21ab4ca16771eced8353eb82fe392a984dfd0d` |
+| `GovernanceFacet` | `0xf8fabe2dada4810bf3887979fb042b5d642f834037454261ea6a322c5aad3fbc` |
+| `RewardAssetFacet` | `0x45286bb6f95921746c485d78dd7770fb379dc7906bf2487fb793173c033c558e` |
+| `RewardDepositFacet` | `0xb8bb57a436878f2e9e082aee13da1528f76ea265ddc307f0d909bef32eb39537` |
+| `OperatorFacet` | `0x48a1f12fc5be9d77257570c02ac1fc713fea13701b95041d42e6dde0e27dddbc` |
+| `RouterViewFacet` | `0x8412d9c30346ccbc58a495690946e01f1d80e254345b53ee8938bd155d4789d3` |
+
+Every hash changed because each contract imports the changed cut library or error interface, whose sources are part
+of the embedded metadata.
+
+### What changed since the review fixes
+
+- Cuts can replace but never remove `diamondCut` or `finalize`, as already for the loupe and ERC-165.
+- The finalization latch is checked in `LibDiamond.diamondCut` instead of `DiamondCutFacet`, so a facet that calls
+  the cut library cannot change routing after finalization.
+- The manifest finalizer gained a read-only check to run before `finalize()`. It is deployment tooling and is
+  covered by its test suite and an Anvil rehearsal, not by these proofs.
+
+### Halmos
+
+The guarded runner passed all 46 properties and exited successfully with no incomplete-proof warnings: the 32 V1
+properties plus 14 Router Diamond properties, under the setup and loop bound described for the review fixes below.
+Two Diamond properties are new or extended:
+
+- `check_RemovalKeepsRequiredSelectors`: whatever selector is removed, the five loupe selectors, `diamondCut` and
+  `finalize` stay routed, and removing one of them reverts (56 paths);
+- `check_FinalizationStopsCutsThroughTheLibrary`: after finalization, a facet installed beforehand that calls the cut
+  library directly reverts for any facet address, selector and action (8 paths).
+
+The other 12 Diamond properties passed unchanged.
+
+### Certora
+
+`RouterDiamondMath.conf` verified its 3 rules and `RouterDiamondAccounting.conf` its 9 properties, the same 12 as
+for the review fixes below. Each rule's result was SUCCESS, nothing timed out, and every sanity check found a
+reachable path, so no rule is vacuous. The accounting harness omits the cut and loupe facets, so the cut-library
+change does not reach it; the run confirms that the shared libraries still verify at this commit.
+
+### Bounds and limits
+
+The bounds below for the review fixes still apply. The latch property covers facets that go through
+`LibDiamond.diamondCut`. A facet that writes the Diamond's storage directly is outside every proof and every onchain
+check; the read-only check before `finalize()` and the review of each cut during the 24-hour timelock window address
+it.
+
+## Router Diamond — December 3, 2026, review fixes
 
 Halmos ran on commit `ed005910e5b1b058cb3c2ca75c2c79cdec662801` and Certora on commit
 `5c9d3ef466785609f9640d8200dbb161082fb117`. The two commits differ only in `test/formal/RouterDiamond.halmos.t.sol`;
