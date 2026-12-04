@@ -43,7 +43,8 @@ library LibGenesisFees {
 
         RewardBook storage book = l.books[asset];
         uint256 operatorAmount;
-        if (book.registered && l.totalWeight != 0) {
+        // A claim-only asset takes no new value: deregistration would expire it.
+        if (book.registered && book.depositsEnabled && l.totalWeight != 0) {
             operatorAmount = Math.mulDiv(amount, l.genesisRewardShareBps, RouterConstants.BPS);
         }
         if (operatorAmount != 0) LibRewards.credit(l, asset, book, operatorAmount);

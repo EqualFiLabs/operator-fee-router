@@ -221,6 +221,56 @@ contract GenesisRolesTest is RouterFixture {
         assertEq(router.effectiveWeight(1), 10_000);
     }
 
+    /// @dev A share change collects first, so fees attributed under the old share keep the old split.
+    function test_ShareChangeSplitsEarlierFeesAtTheOldShare() public {
+        _acceptDistributor();
+        _registerFeeAssets();
+        _giveAndRegister(1, alice);
+        _accrueFees(1_000 ether, 0);
+        vm.prank(address(authority));
+        router.setGenesisRewardShareBps(0);
+        assertEq(router.pendingOperatorRewards(1, address(staticsToken)), 400 ether);
+        assertEq(staticsToken.balanceOf(treasury), 600 ether);
+
+        _accrueFees(1_000 ether, 0);
+        router.harvestGenesisFees();
+        assertEq(router.pendingOperatorRewards(1, address(staticsToken)), 400 ether);
+        assertEq(staticsToken.balanceOf(treasury), 1_600 ether);
+    }
+
+    function test_ClaimOnlyStaticsTakesNoGenesisValue() public {
+        _acceptDistributor();
+        _registerFeeAssets();
+        _giveAndRegister(1, alice);
+        vm.prank(address(authority));
+        router.setRewardAssetEnabled(address(staticsToken), false);
+        _accrueFees(1_000 ether, 0);
+        router.harvestGenesisFees();
+        _recover(500 ether);
+        assertEq(router.pendingOperatorRewards(1, address(staticsToken)), 0);
+        assertEq(router.rewardBook(address(staticsToken)).liability, 0);
+        assertEq(staticsToken.balanceOf(treasury), 1_500 ether);
+    }
+
+    function test_FeeClaimMustDeliverExactlyWhatIsAttributed() public {
+        _acceptDistributor();
+        _registerFeeAssets();
+        _accrueFees(1_000 ether, 0);
+        feeReceiver.harvest();
+        // The fee receiver reports the claim but sends nothing.
+        vm.mockCall(
+            address(feeReceiver),
+            abi.encodeCall(MockFeeReceiver.claimDistributorFees, (address(staticsToken), address(router))),
+            abi.encode(1_000 ether)
+        );
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IRouterErrors.InexactTokenTransfer.selector, address(staticsToken), 1_000 ether, 1_000 ether, 0
+            )
+        );
+        router.harvestGenesisFees();
+    }
+
     function test_ShareAndTreasuryAreAuthorityConfiguration() public {
         vm.prank(outsider);
         vm.expectRevert(abi.encodeWithSelector(IRouterErrors.Unauthorized.selector, outsider));
@@ -317,6 +367,41 @@ contract GenesisRolesTest is RouterFixture {
         assertEq(
             router.rewardBook(address(staticsToken)).totalAdded, router.rewardBook(address(staticsToken)).totalClaimed
         );
+    }
+
+    /// @dev Registration does not release held STATICS; a later handoff must not take it from registered Operators.
+    function test_MigrationWhileOperatorsAreRegisteredReleasesHeldStatics() public {
+        _registerFeeAssets();
+        _acceptDistributor();
+        _recover(900 ether);
+        assertEq(router.pendingGenesisRecovery(), 900 ether);
+        _giveAndRegister(1, alice);
+        assertEq(router.pendingGenesisRecovery(), 0);
+
+        MockDistributor successor = new MockDistributor(feeReceiver, staticsToken);
+        feeReceiver.proposeDistributor(address(successor));
+        successor.accept();
+        assertEq(successor.received(), 0);
+        assertEq(staticsToken.balanceOf(address(successor)), 0);
+        (uint256 held,) = router.heldForfeiture(address(staticsToken));
+        assertEq(held, 0);
+        assertEq(router.pendingOperatorRewards(1, address(staticsToken)), 900 ether);
+    }
+
+    /// @dev Once replaced, the router accepts no more pending recovery, so its stray STATICS stays surplus.
+    function test_PendingRecoveryIsAcceptedOnlyDuringAHandoffIntoTheRouter() public {
+        _registerFeeAssets();
+        _acceptDistributor();
+        MockDistributor successor = new MockDistributor(feeReceiver, staticsToken);
+        feeReceiver.proposeDistributor(address(successor));
+        successor.accept();
+
+        staticsToken.mint(address(router), 77 ether);
+        vm.prank(address(successor));
+        vm.expectRevert(abi.encodeWithSelector(IRouterErrors.Unauthorized.selector, address(successor)));
+        router.acceptPendingGenesisRecovery(77 ether);
+        assertEq(router.availableSurplus(address(staticsToken)), 77 ether);
+        assertEq(staticsToken.balanceOf(treasury), 0);
     }
 
     function test_DefaultedBorrowersRegistrationIsForfeited() public {

@@ -76,9 +76,11 @@ contract GenesisFacet is IGenesisRoles, RouterModifiers {
         return LibGenesisFees.collect(LibRouterStorage.state());
     }
 
-    function setGenesisRewardShareBps(uint16 shareBps) external onlyAuthority {
+    /// @notice Collects first, so fees attributed under the old share are split at the old share.
+    function setGenesisRewardShareBps(uint16 shareBps) external nonReentrant onlyAuthority {
         if (shareBps > RouterConstants.BPS) revert InvalidRewardShare(shareBps);
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
+        LibGenesisFees.collect(l);
         emit GenesisRewardShareUpdated(l.genesisRewardShareBps, shareBps);
         l.genesisRewardShareBps = shareBps;
     }
@@ -115,21 +117,33 @@ contract GenesisFacet is IGenesisRoles, RouterModifiers {
         _bookRecovery(l, amount);
     }
 
-    /// @notice Receives the predecessor distributor's pending recovery during the fee receiver's handoff.
+    /// @notice Receives the outgoing distributor's pending recovery, only while the fee receiver hands the role to
+    /// this router: the outgoing distributor is still active and this router is the pending one.
     function acceptPendingGenesisRecovery(uint256 amount) external nonReentrant {
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
-        if (msg.sender == address(this) || msg.sender != IGenesisFeeReceiver(l.feeReceiver).activeDistributor()) {
+        IGenesisFeeReceiver receiver = IGenesisFeeReceiver(l.feeReceiver);
+        if (
+            msg.sender == address(this) || msg.sender != receiver.activeDistributor()
+                || receiver.pendingDistributor() != address(this)
+        ) {
             revert Unauthorized(msg.sender);
         }
         _bookRecovery(l, amount);
     }
 
-    /// @notice Hands STATICS held for want of registered Weight to a successor distributor.
+    /// @notice Hands STATICS held for want of registered Weight to a successor distributor. While Operators are
+    /// registered, held STATICS is theirs: it is released into the index instead and nothing migrates.
     function migratePendingGenesisRecovery(address successor) external nonReentrant returns (uint256 amount) {
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
         if (msg.sender != l.feeReceiver) revert Unauthorized(msg.sender);
         address asset = l.statics;
         RewardBook storage book = l.books[asset];
+        if (l.totalWeight != 0) {
+            if (book.heldForfeiture != 0 || book.heldForfeitureRemainderRay != 0) {
+                LibRewards.distribute(l, asset, book, 0, 0);
+            }
+            return 0;
+        }
         amount = book.heldForfeiture;
         if (amount == 0) return 0;
         book.heldForfeiture = 0;
@@ -153,10 +167,10 @@ contract GenesisFacet is IGenesisRoles, RouterModifiers {
         return IGenesisFeeReceiver(LibRouterStorage.state().feeReceiver).activeDistributor() == address(this);
     }
 
-    /// @notice STATICS held until an Operator registers.
+    /// @notice STATICS a distributor handoff would migrate: what is held while no Operator is registered.
     function pendingGenesisRecovery() external view returns (uint256) {
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
-        return l.books[l.statics].heldForfeiture;
+        return l.totalWeight == 0 ? l.books[l.statics].heldForfeiture : 0;
     }
 
     // ---------------------------------------------------------------------
@@ -164,7 +178,7 @@ contract GenesisFacet is IGenesisRoles, RouterModifiers {
     // ---------------------------------------------------------------------
 
     /// @dev Recovery belongs to Operators in full. It is held at zero Weight; it goes to the treasury only if STATICS
-    /// is not a registered reward asset.
+    /// is not a registered reward asset taking deposits.
     function _bookRecovery(LibRouterStorage.Layout storage l, uint256 amount) private {
         if (amount == 0) revert ZeroAmount();
         address asset = l.statics;
@@ -173,7 +187,7 @@ contract GenesisFacet is IGenesisRoles, RouterModifiers {
         uint256 liability = book.liability;
         uint256 available = balance > liability ? balance - liability : 0;
         if (available < amount) revert UnexpectedRecoveryFunds(asset, amount, available);
-        uint256 operatorAmount = book.registered ? amount : 0;
+        uint256 operatorAmount = book.registered && book.depositsEnabled ? amount : 0;
         if (operatorAmount != 0) LibRewards.credit(l, asset, book, operatorAmount);
         uint256 treasuryAmount = amount - operatorAmount;
         if (treasuryAmount != 0) LibExactTransfer.pushExact(asset, l.treasury, treasuryAmount);

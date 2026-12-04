@@ -34,6 +34,19 @@ contract InitializationTest is RouterFixture {
         );
     }
 
+    function test_RejectsTheRouterAsTreasury() public {
+        FacetCut[] memory cuts = _cuts(_deployFacets());
+        address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+        bytes memory data = _initCalldata(address(collection), address(feeReceiver), predicted, SHARE_BPS);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IRouterErrors.InitializationFailed.selector,
+                abi.encodeWithSelector(IRouterErrors.InvalidReceiver.selector, predicted)
+            )
+        );
+        new OperatorFeeRouterDiamond(address(authority), cuts, address(initializer), data);
+    }
+
     function test_RejectsZeroAuthority() public {
         FacetCut[] memory cuts = _cuts(_deployFacets());
         bytes memory data = _initCalldata(address(collection), address(feeReceiver), treasury, SHARE_BPS);

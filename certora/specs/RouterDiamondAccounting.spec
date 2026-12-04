@@ -46,6 +46,7 @@ methods {
     // Fee receiver, registry handoffs and a successor distributor: any answer, no side effects. A claim pays the
     // attributed amount (a ghost per asset) from the fee receiver and clears it.
     function _.activeDistributor() external => NONDET;
+    function _.pendingDistributor() external => NONDET;
     function _.harvest() external => NONDET;
     function _.acceptDistributor() external => NONDET;
     function _.acceptConsumer() external => NONDET;

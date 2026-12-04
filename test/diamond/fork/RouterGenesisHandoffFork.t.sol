@@ -33,6 +33,8 @@ interface IForkLaunchDistributor {
     function finalized() external view returns (bool);
     function finalizeLaunchRewards() external;
     function registered(uint256 id) external view returns (bool);
+    function pendingGenesisRecovery() external view returns (uint256);
+    function accountedCustody(address asset) external view returns (uint256);
 }
 
 interface IForkVault {
@@ -54,6 +56,34 @@ interface IForkPermit2 {
 
 interface IForkUniversalRouter {
     function execute(bytes calldata commands, bytes[] calldata inputs, uint256 deadline) external payable;
+}
+
+/// @dev A distributor that takes the role from the router and records the recovery handed to it.
+contract ForkSuccessorDistributor {
+    address public immutable genesisRecoveryVault;
+    address public immutable genesisRecoveryAsset;
+    uint256 public received;
+
+    constructor(address vault, address statics) {
+        genesisRecoveryVault = vault;
+        genesisRecoveryAsset = statics;
+    }
+
+    function accept(address feeReceiver) external {
+        IForkFeeReceiverAccept(feeReceiver).acceptDistributor();
+    }
+
+    function genesisRecoveryReady() external pure returns (bool) {
+        return true;
+    }
+
+    function acceptPendingGenesisRecovery(uint256 amount) external {
+        received += amount;
+    }
+}
+
+interface IForkFeeReceiverAccept {
+    function acceptDistributor() external;
 }
 
 /// @dev The real deployment script, without broadcasting or writing evidence.
@@ -411,6 +441,52 @@ contract RouterGenesisHandoffForkTest is Test {
         _assertBacked(STATICS);
     }
 
+    /// @dev The launch distributor holds no pending recovery at the pinned block, so some is written into its
+    /// storage first. The live fee receiver migrates it into the router under its own lock, and out again later.
+    function testFork_PendingRecoveryMigratesInAndOutAtZeroWeight() public {
+        _registerRewardAssets();
+        uint256 amount = 1_234 ether;
+        _seedLaunchPendingRecovery(amount);
+
+        _handoff();
+        assertEq(launch.pendingGenesisRecovery(), 0);
+        assertEq(router.pendingGenesisRecovery(), amount);
+        assertEq(router.rewardBook(STATICS).liability, amount);
+        _assertBacked(STATICS);
+
+        ForkSuccessorDistributor successor = _replaceRouterAsDistributor();
+        assertEq(successor.received(), amount);
+        assertEq(IERC20(STATICS).balanceOf(address(successor)), amount);
+        assertEq(router.pendingGenesisRecovery(), 0);
+        assertFalse(router.genesisRecoveryReady());
+        _assertBacked(STATICS);
+    }
+
+    /// @dev Once an Operator is registered, a handoff away releases held STATICS to it instead of migrating it.
+    function testFork_HandoffAwayReleasesHeldRecoveryToRegisteredOperators() public {
+        _registerRewardAssets();
+        uint256 amount = 1_234 ether;
+        _seedLaunchPendingRecovery(amount);
+        _handoff();
+
+        uint256 id = _freeOperators(1, false)[0];
+        vm.warp(block.timestamp + 6 hours);
+        vm.prank(collection.ownerOf(id));
+        router.registerOperator(id);
+        uint256 earned = router.pendingOperatorRewards(id, STATICS);
+
+        ForkSuccessorDistributor successor = _replaceRouterAsDistributor();
+        assertEq(successor.received(), 0);
+        assertEq(IERC20(STATICS).balanceOf(address(successor)), 0);
+        assertEq(router.pendingOperatorRewards(id, STATICS), earned + amount);
+        _assertBacked(STATICS);
+
+        // The replaced router accepts no further pending recovery from its successor.
+        vm.prank(address(successor));
+        vm.expectRevert(abi.encodeWithSelector(IRouterErrors.Unauthorized.selector, address(successor)));
+        router.acceptPendingGenesisRecovery(1);
+    }
+
     // ---------------------------------------------------------------------
     // Callers
     // ---------------------------------------------------------------------
@@ -459,6 +535,32 @@ contract RouterGenesisHandoffForkTest is Test {
         vm.prank(GENESIS_SAFE);
         registry.proposeConsumer(address(router));
         router.acceptGenesisConsumerRole();
+    }
+
+    /// @dev Writes pending recovery into the launch distributor, with matching custody and STATICS balance.
+    function _seedLaunchPendingRecovery(uint256 amount) internal {
+        bytes32 pendingSlot = _lastSlotRead(abi.encodeCall(IForkLaunchDistributor.pendingGenesisRecovery, ()));
+        bytes32 custodySlot = _lastSlotRead(abi.encodeCall(IForkLaunchDistributor.accountedCustody, (STATICS)));
+        vm.store(LAUNCH_DISTRIBUTOR, pendingSlot, bytes32(amount));
+        vm.store(LAUNCH_DISTRIBUTOR, custodySlot, bytes32(uint256(vm.load(LAUNCH_DISTRIBUTOR, custodySlot)) + amount));
+        deal(STATICS, LAUNCH_DISTRIBUTOR, IERC20(STATICS).balanceOf(LAUNCH_DISTRIBUTOR) + amount);
+        assertEq(launch.pendingGenesisRecovery(), amount);
+    }
+
+    function _lastSlotRead(bytes memory call) internal returns (bytes32) {
+        vm.record();
+        (bool ok,) = LAUNCH_DISTRIBUTOR.staticcall(call);
+        require(ok, "launch distributor view");
+        (bytes32[] memory reads,) = vm.accesses(LAUNCH_DISTRIBUTOR);
+        return reads[reads.length - 1];
+    }
+
+    function _replaceRouterAsDistributor() internal returns (ForkSuccessorDistributor successor) {
+        successor = new ForkSuccessorDistributor(VAULT, STATICS);
+        vm.prank(GENESIS_SAFE);
+        feeReceiver.proposeDistributor(address(successor));
+        successor.accept(FEE_RECEIVER);
+        assertEq(feeReceiver.activeDistributor(), address(successor));
     }
 
     function _registerRewardAssets() internal {

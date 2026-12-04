@@ -6,6 +6,7 @@ interface IGenesisFeeReceiver {
     function statics() external view returns (address);
     function numeraire() external view returns (address);
     function activeDistributor() external view returns (address);
+    function pendingDistributor() external view returns (address);
     function harvest() external returns (uint256 staticsAmount, uint256 numeraireAmount);
     function acceptDistributor() external;
     function distributorClaimable(address distributor, address asset) external view returns (uint256);

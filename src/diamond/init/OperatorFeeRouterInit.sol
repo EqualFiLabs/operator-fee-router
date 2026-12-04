@@ -28,6 +28,7 @@ contract OperatorFeeRouterInit is IRouterErrors, IRouterEvents {
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
         if (l.initialized) revert AlreadyInitialized();
         if (params.treasury == address(0)) revert ZeroAddress();
+        if (params.treasury == address(this)) revert InvalidReceiver(params.treasury);
         if (params.genesisRewardShareBps > RouterConstants.BPS) {
             revert InvalidRewardShare(params.genesisRewardShareBps);
         }
