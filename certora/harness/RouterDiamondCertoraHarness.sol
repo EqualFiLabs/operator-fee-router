@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.38;
 
+import {GenesisFacet} from "../../src/diamond/facets/GenesisFacet.sol";
 import {GovernanceFacet} from "../../src/diamond/facets/GovernanceFacet.sol";
 import {OperatorFacet} from "../../src/diamond/facets/OperatorFacet.sol";
 import {RewardAssetFacet} from "../../src/diamond/facets/RewardAssetFacet.sol";
@@ -13,14 +14,15 @@ import {LibRouterStorage} from "../../src/diamond/libraries/LibRouterStorage.sol
 import {RouterConstants} from "../../src/diamond/shared/RouterTypes.sol";
 
 /// @notice Every router facet in one contract, sharing the Diamond's namespaced storage as the deployed Diamond does.
-/// @dev The cut and loupe facets are left out: they hold no accounting. Statics reads are summarized in the specs, so
-/// accounting properties are proved for every answer Statics could give.
+/// @dev The cut and loupe facets are left out: they hold no accounting. Collection, registry and fee-receiver calls
+/// are summarized in the specs, so accounting properties are proved for every answer those contracts could give.
 contract RouterDiamondCertoraHarness is
     GovernanceFacet,
     RewardAssetFacet,
     RewardDepositFacet,
     OperatorFacet,
-    RouterViewFacet
+    RouterViewFacet,
+    GenesisFacet
 {
     address public constant rewardA = address(0x2000);
     address public constant rewardB = address(0x3000);
@@ -31,7 +33,11 @@ contract RouterDiamondCertoraHarness is
         l.operatorCollection = address(0x1000);
         l.activationRegistry = address(0x1000);
         l.operatorVault = address(0x1001);
-        l.staticsDiamond = address(0x1000);
+        l.feeReceiver = address(0x1002);
+        l.statics = rewardA;
+        l.numeraire = rewardB;
+        l.treasury = address(0x5000);
+        l.genesisRewardShareBps = 4_000;
         l.maturityDelay = RouterConstants.DEFAULT_MATURITY_DELAY;
         l.reentrancyStatus = LibGuard.NOT_ENTERED;
         l.initialized = true;
@@ -75,6 +81,10 @@ contract RouterDiamondCertoraHarness is
 
     function formalAccrued(uint256 operatorId, address asset) external view returns (uint256) {
         return LibRouterStorage.state().operatorAssets[operatorId][asset].accrued;
+    }
+
+    function formalNumeraire() external view returns (address) {
+        return LibRouterStorage.state().numeraire;
     }
 
     function formalCutsDisabled() external view returns (bool) {

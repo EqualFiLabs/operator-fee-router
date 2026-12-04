@@ -1,6 +1,8 @@
 // Accounting, custody and governance properties of the Router Diamond facets sharing one storage layout.
-// Every Statics read (owner, multiplier, transfer state, tracking) is summarized as NONDET, so each property holds
-// for any answer Statics could give, including inconsistent ones.
+// Every collection and registry read (owner, multiplier, tracking) is summarized as NONDET, so each property holds for
+// any answer they could give, including inconsistent ones. Fee-receiver calls return any value and change nothing,
+// except that a fee claim moves exactly the attributed amount from the fee receiver to the router. Transfer records
+// are the router's own storage, written only by the registry callback.
 using FormalRewardTokenA as tokenA;
 using FormalRewardTokenB as tokenB;
 
@@ -25,12 +27,13 @@ methods {
     function pendingAuthority() external returns (address) envfree;
     function maturityDelay() external returns (uint64) envfree;
     function tokenA.balanceOf(address) external returns (uint256) envfree;
+    function genesisTreasury() external returns (address) envfree;
+    function genesisRewardShareBps() external returns (uint16) envfree;
+    function genesisRecoveryAsset() external returns (address) envfree;
+    function feeReceiver() external returns (address) envfree;
+    function formalNumeraire() external returns (address) envfree;
 
-    // Statics and registry reads: any answer.
-    function LibRegistration.readTransferState(LibRouterStorage.Layout storage, uint256)
-        internal returns (bool, uint64, uint64) => NONDET;
-    function LibRegistration.readTrackingStart(LibRouterStorage.Layout storage)
-        internal returns (bool, uint64) => NONDET;
+    // Collection and registry reads: any answer.
     function LibRegistration.trackingActive(LibRouterStorage.Layout storage)
         internal returns (bool, uint64) => NONDET;
     function LibRegistration.readOwner(LibRouterStorage.Layout storage, uint256)
@@ -39,6 +42,18 @@ methods {
         internal returns (uint16) => NONDET;
     // The proposer lookup only widens who may manage assets; accounting must hold for any manager.
     function LibGuard.enforceAssetManager() internal => NONDET;
+
+    // Fee receiver, registry handoffs and a successor distributor: any answer, no side effects. A claim pays the
+    // attributed amount (a ghost per asset) from the fee receiver and clears it.
+    function _.activeDistributor() external => NONDET;
+    function _.harvest() external => NONDET;
+    function _.acceptDistributor() external => NONDET;
+    function _.acceptConsumer() external => NONDET;
+    function _.acceptPendingGenesisRecovery(uint256) external => NONDET;
+    function _.distributorClaimable(address distributor, address asset) external
+        => cvlClaimable(asset) expect uint256;
+    function _.claimDistributorFees(address asset, address receiver) external with(env e)
+        => cvlClaimFees(e, calledContract, asset, receiver) expect uint256;
 
     function _.transfer(address, uint256) external => DISPATCHER(true);
     function _.transferFrom(address, address, uint256) external => DISPATCHER(true);
@@ -50,6 +65,20 @@ methods {
         => cvlSafeTransfer(executingContract, e, token, to, value) expect void;
     function _.safeTransferFrom(address token, address from, address to, uint256 value) internal with(env e)
         => cvlSafeTransferFrom(e, token, from, to, value) expect void;
+}
+
+ghost mapping(address => uint256) claimableFees;
+
+function cvlClaimable(address asset) returns uint256 {
+    return claimableFees[asset];
+}
+
+function cvlClaimFees(env e, address source, address asset, address receiver) returns uint256 {
+    uint256 amount = claimableFees[asset];
+    bool success = asset.transferFrom(e, source, receiver, amount);
+    require success;
+    claimableFees[asset] = 0;
+    return amount;
 }
 
 function cvlSafeTransfer(address executing, env e, address token, address to, uint256 value) {
@@ -119,11 +148,13 @@ rule indexNeverDecreases(method f, address asset) filtered { f -> !f.isView && !
     assert formalIndex(asset) >= before;
 }
 
-/// Syncing (including forfeiture) moves no tokens and changes no liability or lifetime totals.
+/// Syncing (including forfeiture) moves no tokens and changes no liability or lifetime totals while no Genesis fees
+/// are attributed to the router. With fees attributed, a weight upgrade collects them first (harvestSplitsExactly).
 rule syncMovesNoValue(uint256 operatorId, address asset) {
     env e;
     require !formalReentrancyEntered();
     require rewardAssetCount() <= 2;
+    require forall address a. claimableFees[a] == 0;
     uint256 liability = formalLiability(asset);
     uint256 added = formalTotalAdded(asset);
     uint256 claimed = formalTotalClaimed(asset);
@@ -160,6 +191,28 @@ rule onlyTheRegisteredOwnerExtractsClaims(uint256 operatorId, address receiver) 
     assert tokenA.balanceOf(currentContract) < balance => e.msg.sender == registrant;
 }
 
+/// A harvest splits exactly what the fee receiver pays: at most the Operator share is indexed as liability, the
+/// treasury receives the rest, and the router keeps nothing unaccounted.
+rule harvestSplitsExactly() {
+    env e;
+    require !formalReentrancyEntered();
+    require rewardAssetCount() <= 2;
+    require genesisRecoveryAsset() == rewardA() && formalNumeraire() != rewardA();
+    address treasury = genesisTreasury();
+    address source = feeReceiver();
+    require treasury != currentContract && treasury != source && source != currentContract;
+    mathint claimed = claimableFees[rewardA()];
+    uint256 liability = formalLiability(rewardA());
+    uint256 treasuryBalance = tokenA.balanceOf(treasury);
+    uint256 routerBalance = tokenA.balanceOf(currentContract);
+    harvestGenesisFees(e);
+    mathint toOperators = formalLiability(rewardA()) - liability;
+    mathint toTreasury = tokenA.balanceOf(treasury) - treasuryBalance;
+    assert toOperators + toTreasury == claimed;
+    assert toOperators * 10000 <= claimed * genesisRewardShareBps();
+    assert tokenA.balanceOf(currentContract) - routerBalance == toOperators;
+}
+
 rule onlyAuthorityChangesConfiguration(method f) filtered { f -> !f.isView && !isBatch(f) } {
     env e;
     calldataarg args;
@@ -168,9 +221,13 @@ rule onlyAuthorityChangesConfiguration(method f) filtered { f -> !f.isView && !i
     address authorityBefore = authority();
     address pendingBefore = pendingAuthority();
     uint64 delay = maturityDelay();
+    address treasury = genesisTreasury();
+    uint16 share = genesisRewardShareBps();
     bool cutsDisabled = formalCutsDisabled();
     f(e, args);
     assert maturityDelay() != delay => e.msg.sender == authorityBefore;
+    assert genesisTreasury() != treasury => e.msg.sender == authorityBefore;
+    assert genesisRewardShareBps() != share => e.msg.sender == authorityBefore;
     assert formalCutsDisabled() != cutsDisabled => e.msg.sender == authorityBefore;
     assert authority() != authorityBefore => e.msg.sender == authorityBefore || e.msg.sender == pendingBefore;
 }
