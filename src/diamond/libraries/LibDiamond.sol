@@ -5,6 +5,7 @@ import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {IDiamondCut} from "../interfaces/IDiamondCut.sol";
 import {IDiamondLoupe} from "../interfaces/IDiamondLoupe.sol";
 import {IRouterErrors} from "../interfaces/IRouterErrors.sol";
+import {IRouterGovernance} from "../interfaces/IRouterGovernance.sol";
 import {FacetCut, FacetCutAction} from "../shared/RouterTypes.sol";
 
 /// @notice EIP-2535 selector routing, authority and the permanent cut-disable latch.
@@ -64,8 +65,12 @@ library LibDiamond {
         ds.cutsDisabled = true;
     }
 
+    /// @dev Checks the finalization latch here rather than in `DiamondCutFacet`, so a facet installed before
+    /// finalization cannot change routing through this library afterwards. A facet that writes this storage directly
+    /// is out of its reach; the facet set is verified against the release build before `finalize()` executes.
     function diamondCut(FacetCut[] memory cuts, address init, bytes memory initCalldata) internal {
         DiamondStorage storage ds = diamondStorage();
+        if (ds.cutsDisabled) revert IRouterErrors.CutsDisabled();
         for (uint256 i; i < cuts.length; ++i) {
             bytes4[] memory selectors = cuts[i].functionSelectors;
             if (selectors.length == 0) revert IRouterErrors.EmptySelectors();
@@ -111,7 +116,7 @@ library LibDiamond {
         if (facet != address(0)) revert IRouterErrors.RemoveFacetMustBeZero(facet);
         for (uint256 i; i < selectors.length; ++i) {
             bytes4 selector = selectors[i];
-            if (_isLoupeSelector(selector)) revert IRouterErrors.LoupeSelectorRequired(selector);
+            if (_isRequiredSelector(selector)) revert IRouterErrors.SelectorRequired(selector);
             address oldFacet = ds.selectorData[selector].facet;
             if (oldFacet == address(0)) revert IRouterErrors.SelectorDoesNotExist(selector);
             _removeSelector(ds, oldFacet, selector);
@@ -168,12 +173,15 @@ library LibDiamond {
         _enforceHasCode(facet);
     }
 
-    /// @dev EIP-2535 requires the loupe and ERC-165 to stay callable. Their selectors can be replaced but never
-    /// removed, so the interface IDs registered at initialization stay accurate.
-    function _isLoupeSelector(bytes4 selector) private pure returns (bool) {
+    /// @dev Selectors that can be replaced but never removed. EIP-2535 requires the loupe and ERC-165 to stay
+    /// callable, which keeps the interface IDs registered at initialization accurate. Removing `diamondCut` would
+    /// stop upgrades without setting the latch, so `finalized()` would misreport the Diamond, and removing
+    /// `finalize` would make finalization, and with it renouncing authority, impossible.
+    function _isRequiredSelector(bytes4 selector) private pure returns (bool) {
         return selector == IDiamondLoupe.facets.selector || selector == IDiamondLoupe.facetFunctionSelectors.selector
             || selector == IDiamondLoupe.facetAddresses.selector || selector == IDiamondLoupe.facetAddress.selector
-            || selector == IERC165.supportsInterface.selector;
+            || selector == IERC165.supportsInterface.selector || selector == IDiamondCut.diamondCut.selector
+            || selector == IRouterGovernance.finalize.selector;
     }
 
     function _enforceHasCode(address target) private view {

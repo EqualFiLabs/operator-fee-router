@@ -13,6 +13,7 @@ import {OperatorFeeRouterInit} from "../../src/diamond/init/OperatorFeeRouterIni
 import {IDiamondCut} from "../../src/diamond/interfaces/IDiamondCut.sol";
 import {IDiamondLoupe} from "../../src/diamond/interfaces/IDiamondLoupe.sol";
 import {IOperatorFeeRouterDiamond} from "../../src/diamond/interfaces/IOperatorFeeRouterDiamond.sol";
+import {LibDiamond} from "../../src/diamond/libraries/LibDiamond.sol";
 import {RouterSelectors} from "../../src/diamond/libraries/RouterSelectors.sol";
 import {OperatorFeeRouterDiamond} from "../../src/diamond/OperatorFeeRouterDiamond.sol";
 import {FacetCut, FacetCutAction, RegistrationStatus} from "../../src/diamond/shared/RouterTypes.sol";
@@ -23,6 +24,13 @@ import {
     MockGenesisVault,
     MockStaticsDiamond
 } from "../diamond/mocks/MockStaticsSystem.sol";
+
+/// @dev Reaches the cut logic without going through `DiamondCutFacet`.
+contract HalmosLibraryCutFacet {
+    function libraryCut(FacetCut[] calldata cuts) external {
+        LibDiamond.diamondCut(cuts, address(0), "");
+    }
+}
 
 /// @dev Bounded symbolic properties of the Router Diamond: the cut boundary, permanent finalization, registration
 /// gating and the lazy validity predicate. One Operator is registered by `alice` in setUp.
@@ -106,25 +114,28 @@ contract RouterDiamondHalmosTest is Test {
         assert(!ok);
     }
 
-    /// @dev Whatever selector governance removes, every loupe selector stays routed, and removing one reverts. The
-    /// ERC-165 flags are written only by the initializer, so a routed loupe keeps them accurate. The flags themselves
-    /// are asserted in `DiamondLifecycle.t.sol`: Halmos 0.3.3 reads the initializer's `bytes4`-keyed mapping entries
-    /// as zero even straight after setUp, so asserting them here would fail on every path.
-    function check_RemovalKeepsTheLoupe(bytes4 selector) public {
+    /// @dev Whatever selector governance removes, the loupe, `diamondCut` and `finalize` stay routed, and removing
+    /// one of them reverts. The ERC-165 flags are written only by the initializer, so a routed loupe keeps them
+    /// accurate. The flags themselves are asserted in `DiamondLifecycle.t.sol`: Halmos 0.3.3 reads the initializer's
+    /// `bytes4`-keyed mapping entries as zero even straight after setUp, so asserting them here would fail on every
+    /// path.
+    function check_RemovalKeepsRequiredSelectors(bytes4 selector) public {
         vm.prank(AUTHORITY);
         (bool ok,) = address(router)
             .call(abi.encodeCall(IDiamondCut.diamondCut, (_cut(address(0), selector, 2), address(0), "")));
-        // Unrolled: the runner's loop bound is 4 and there are five loupe selectors.
+        // Unrolled: the runner's loop bound is 4 and there are seven required selectors.
         _assertStillRouted(IDiamondLoupe.facets.selector, selector, ok);
         _assertStillRouted(IDiamondLoupe.facetFunctionSelectors.selector, selector, ok);
         _assertStillRouted(IDiamondLoupe.facetAddresses.selector, selector, ok);
         _assertStillRouted(IDiamondLoupe.facetAddress.selector, selector, ok);
         _assertStillRouted(router.supportsInterface.selector, selector, ok);
+        _assertStillRouted(IDiamondCut.diamondCut.selector, selector, ok);
+        _assertStillRouted(router.finalize.selector, selector, ok);
     }
 
-    function _assertStillRouted(bytes4 loupeSelector, bytes4 removed, bool removalSucceeded) private view {
-        assert(router.facetAddress(loupeSelector) != address(0));
-        if (removed == loupeSelector) assert(!removalSucceeded);
+    function _assertStillRouted(bytes4 required, bytes4 removed, bool removalSucceeded) private view {
+        assert(router.facetAddress(required) != address(0));
+        if (removed == required) assert(!removalSucceeded);
     }
 
     function check_FinalizationIsPermanent(address facet, bytes4 selector, uint8 action, address init) public {
@@ -138,6 +149,22 @@ contract RouterDiamondHalmosTest is Test {
         (ok,) = address(router).call(abi.encodeCall(router.finalize, ()));
         assert(!ok);
         assert(router.finalized());
+    }
+
+    /// @dev A facet installed before finalization that calls the cut library directly cannot cut afterwards.
+    function check_FinalizationStopsCutsThroughTheLibrary(address facet, bytes4 selector, uint8 action) public {
+        bytes4[] memory selectors = new bytes4[](1);
+        selectors[0] = HalmosLibraryCutFacet.libraryCut.selector;
+        FacetCut[] memory install = new FacetCut[](1);
+        install[0] = FacetCut(address(new HalmosLibraryCutFacet()), FacetCutAction.Add, selectors);
+        vm.prank(AUTHORITY);
+        router.diamondCut(install, address(0), "");
+        vm.prank(AUTHORITY);
+        router.finalize();
+
+        (bool ok,) =
+            address(router).call(abi.encodeCall(HalmosLibraryCutFacet.libraryCut, (_cut(facet, selector, action))));
+        assert(!ok);
     }
 
     function check_FinalizationChangesOnlyTheLatch(bytes4 selector) public {
