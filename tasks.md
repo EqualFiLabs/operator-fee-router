@@ -255,47 +255,47 @@ Each top-level group is one or two commits.
 
 - [x] 16. Checkpoint: all tests, formal runs and CI pass on the safeguards, and formal results are summarized.
 
-- [ ] 17. Genesis roles
-  - [ ] 17.1 Router-recorded transfers
+- [x] 17. Genesis roles
+  - [x] 17.1 Router-recorded transfers
     - Details:
       - New `GenesisFacet` consumer callback (`onGenesisTransition`) and permissionless `acceptGenesisConsumerRole`.
       - New `TransferState` record; `LibRegistration` reads it and checks that the router is the active consumer.
       - Removed `IStaticsTransferSource` and the gas-capped Statics view reads.
     - _Requirements: 6.3, 7.1, 14, 18_
-  - [ ] 17.2 Derived initialization
+  - [x] 17.2 Derived initialization
     - Details: `InitParams(operatorCollection, feeReceiver, treasury, genesisRewardShareBps)`; the registry, vault,
       STATICS and numeraire are read from the collection and Fee Receiver. `feeReceiver` takes the old
       `staticsDiamond` slot and the Genesis fields are appended.
     - _Requirements: 3_
-  - [ ] 17.3 Fee distribution
+  - [x] 17.3 Fee distribution
     - Details: new `LibGenesisFees`; `harvestGenesisFees`, `acceptGenesisDistributorRole`, the share and treasury
       setters; collection before registration and weight upgrades, at most once per call.
     - _Requirements: 6.10, 9.4, 20_
-  - [ ] 17.4 Recovery distribution
+  - [x] 17.4 Recovery distribution
     - Details: the vault and Fee Receiver recovery interface; new `LibRewards.credit`.
     - _Requirements: 8.7, 21_
-  - [ ] 17.5 Tests
+  - [x] 17.5 Tests
     - Details: new `GenesisRoles.t.sol`; reworked `DegradedTracking.t.sol`, `Initialization.t.sol` and the mocks; the
       invariant handler drives fee collection and recovery and checks the fee split.
     - _Requirements: 3, 6.10, 9.4, 14, 18, 20, 21 (Properties 15, 19–22)_
-  - [ ] 17.6 Fork
+  - [x] 17.6 Fork
     - Details: new `fork/RouterGenesisHandoffFork.t.sol` at a pinned chain 4663 block: deploys through the real script,
       runs the Genesis Handoff against the deployed contracts, then sales, round trips, activations, fees from real
       swaps, a credit default and recovery, and caller checks. Replaces `fork/RouterDiamondFork.t.sol`.
     - _Requirements: 19.5, 22_
-  - [ ] 17.7 Deployment tooling
+  - [x] 17.7 Deployment tooling
     - Details: the deploy script installs eight facets and records the Fee Receiver, Treasury and share; the
       finalizer rebuilds the new initializer call, checks the settings when writing the final manifest, and requires
       both Genesis roles before finalization.
     - _Requirements: 19.3, 19.6, 19.7_
-  - [ ] 17.8 Formal verification
+  - [x] 17.8 Formal verification
     - Details: the Certora harness includes `GenesisFacet`, so the parametric rules cover the new entry points; a new
       rule proves the exact fee split; the configuration rule covers the share and treasury. The Halmos registration
       gate uses the consumer check.
     - _Requirements: 11, 20 (Properties 1, 2, 20, 22)_
-  - [ ] 17.9 Docs: README, architecture, deployment runbook (Genesis Handoff), formal results summary.
+  - [x] 17.9 Docs: README, architecture, deployment runbook (Genesis Handoff), formal results summary.
     - _Requirements: 19, 22_
-  - [ ] 17.10 Share changes, handoffs and claim-only assets
+  - [x] 17.10 Share changes, handoffs and claim-only assets
     - Details: a share change collects first; a handoff away releases held STATICS to registered Operators instead of
       migrating it; pending recovery is accepted only inside a handoff to the router; the initializer rejects the
       Diamond as Treasury; a claim-only asset takes no Genesis value. Unit and fork tests for each, and the Genesis
