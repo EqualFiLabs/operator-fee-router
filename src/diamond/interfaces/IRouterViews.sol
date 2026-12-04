@@ -20,7 +20,7 @@ interface IRouterViews is IRouterErrors, IRouterEvents {
     function operatorCollection() external view returns (address);
     function activationRegistry() external view returns (address);
     function operatorVault() external view returns (address);
-    function staticsDiamond() external view returns (address);
+    function feeReceiver() external view returns (address);
     function RAY() external view returns (uint256);
     function COLLECTION_SIZE() external view returns (uint256);
     function MAX_REWARD_ASSETS() external view returns (uint256);

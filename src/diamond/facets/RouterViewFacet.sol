@@ -34,8 +34,7 @@ contract RouterViewFacet is IRouterViews {
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
         (bool active, uint64 trackingStartedAt) = LibRegistration.trackingActive(l);
         if (!active) return 0;
-        (bool ok,, uint64 lastTransferAt) = LibRegistration.readTransferState(l, operatorId);
-        if (!ok) return 0;
+        (, uint64 lastTransferAt) = LibRegistration.transferState(l, operatorId);
         return LibRegistration.eligibleAt(l, trackingStartedAt, lastTransferAt);
     }
 
@@ -65,14 +64,10 @@ contract RouterViewFacet is IRouterViews {
         }
     }
 
-    /// @notice True while new registrations are possible: tracking has started, the Statics Diamond is the
-    /// registry's active consumer, and its transfer view answers.
-    function transferTrackingAvailable() external view returns (bool) {
-        LibRouterStorage.Layout storage l = LibRouterStorage.state();
-        (bool active,) = LibRegistration.trackingActive(l);
-        if (!active) return false;
-        (bool ok,,) = LibRegistration.readTransferState(l, 1);
-        return ok;
+    /// @notice True while new registrations are possible: tracking has started and the router is still the
+    /// registry's active consumer.
+    function transferTrackingAvailable() external view returns (bool active) {
+        (active,) = LibRegistration.trackingActive(LibRouterStorage.state());
     }
 
     function operatorCollection() external view returns (address) {
@@ -87,8 +82,8 @@ contract RouterViewFacet is IRouterViews {
         return LibRouterStorage.state().operatorVault;
     }
 
-    function staticsDiamond() external view returns (address) {
-        return LibRouterStorage.state().staticsDiamond;
+    function feeReceiver() external view returns (address) {
+        return LibRouterStorage.state().feeReceiver;
     }
 
     function RAY() external pure returns (uint256) {

@@ -19,7 +19,7 @@ contract StorageLayoutTest is RouterFixture {
         assertEq(_addressAt(base, 2), address(vault));
 
         uint256 packed = uint256(vm.load(address(router), _offset(base, 3)));
-        assertEq(address(uint160(packed)), address(statics));
+        assertEq(address(uint160(packed)), address(feeReceiver));
         assertEq(uint64(packed >> 160), 6 hours);
         assertEq(uint8(packed >> 224), 1, "initialized flag");
 

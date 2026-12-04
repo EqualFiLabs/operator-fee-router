@@ -4,6 +4,7 @@ pragma solidity 0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {DiamondCutFacet} from "../../src/diamond/facets/DiamondCutFacet.sol";
 import {DiamondLoupeFacet} from "../../src/diamond/facets/DiamondLoupeFacet.sol";
+import {GenesisFacet} from "../../src/diamond/facets/GenesisFacet.sol";
 import {GovernanceFacet} from "../../src/diamond/facets/GovernanceFacet.sol";
 import {OperatorFacet} from "../../src/diamond/facets/OperatorFacet.sol";
 import {RewardAssetFacet} from "../../src/diamond/facets/RewardAssetFacet.sol";
@@ -20,9 +21,9 @@ import {FacetCut, FacetCutAction, RegistrationStatus} from "../../src/diamond/sh
 import {MockERC20} from "../mocks/MockTokens.sol";
 import {
     MockActivationRegistry,
+    MockFeeReceiver,
     MockGenesisCollection,
-    MockGenesisVault,
-    MockStaticsDiamond
+    MockGenesisVault
 } from "../diamond/mocks/MockStaticsSystem.sol";
 
 /// @dev Reaches the cut logic without going through `DiamondCutFacet`.
@@ -45,7 +46,7 @@ contract RouterDiamondHalmosTest is Test {
     MockGenesisVault internal vault;
     MockGenesisCollection internal collection;
     MockActivationRegistry internal registry;
-    MockStaticsDiamond internal statics;
+    MockFeeReceiver internal feeReceiver;
     IOperatorFeeRouterDiamond internal router;
     MockERC20 internal token;
 
@@ -55,11 +56,9 @@ contract RouterDiamondHalmosTest is Test {
         collection = new MockGenesisCollection(address(vault));
         registry = new MockActivationRegistry(address(collection));
         collection.bindActivationRegistry(address(registry));
-        statics = new MockStaticsDiamond(address(collection), address(vault));
-        registry.setActiveConsumer(address(statics));
-        statics.startTracking();
+        feeReceiver = new MockFeeReceiver(address(new MockERC20("S", "S")), address(new MockERC20("N", "N")));
 
-        FacetCut[] memory cuts = new FacetCut[](7);
+        FacetCut[] memory cuts = new FacetCut[](8);
         cuts[0] = FacetCut(address(new DiamondCutFacet()), FacetCutAction.Add, RouterSelectors.diamondCut());
         cuts[1] = FacetCut(address(new DiamondLoupeFacet()), FacetCutAction.Add, RouterSelectors.diamondLoupe());
         cuts[2] = FacetCut(address(new GovernanceFacet()), FacetCutAction.Add, RouterSelectors.governance());
@@ -67,13 +66,16 @@ contract RouterDiamondHalmosTest is Test {
         cuts[4] = FacetCut(address(new RewardDepositFacet()), FacetCutAction.Add, RouterSelectors.rewardDeposits());
         cuts[5] = FacetCut(address(new OperatorFacet()), FacetCutAction.Add, RouterSelectors.operators());
         cuts[6] = FacetCut(address(new RouterViewFacet()), FacetCutAction.Add, RouterSelectors.views());
+        cuts[7] = FacetCut(address(new GenesisFacet()), FacetCutAction.Add, RouterSelectors.genesis());
         bytes memory init = abi.encodeCall(
             OperatorFeeRouterInit.initialize,
-            (OperatorFeeRouterInit.InitParams(address(collection), address(registry), address(vault), address(statics)))
+            (OperatorFeeRouterInit.InitParams(address(collection), address(feeReceiver), address(0x7EA), 4_000))
         );
         router = IOperatorFeeRouterDiamond(
             address(new OperatorFeeRouterDiamond(AUTHORITY, cuts, address(new OperatorFeeRouterInit()), init))
         );
+        registry.proposeConsumer(address(router));
+        router.acceptGenesisConsumerRole();
 
         token = new MockERC20("Reward", "RWD");
         vm.prank(AUTHORITY);
@@ -221,19 +223,19 @@ contract RouterDiamondHalmosTest is Test {
         assert(!ok);
     }
 
-    function check_RegistrationRequiresTracking(bool consumerActive, bool viewAnswers) public {
+    function check_RegistrationRequiresTracking(bool consumerActive) public {
         if (!consumerActive) registry.setActiveConsumer(address(0));
-        if (!viewAnswers) statics.setMode(MockStaticsDiamond.Mode.Revert);
         vm.prank(BOB);
         (bool ok,) = address(router).call(abi.encodeCall(router.registerOperator, (FRESH_ID)));
-        assert(ok == (consumerActive && viewAnswers));
+        assert(ok == consumerActive);
     }
 
     // ---------------------------------------------------------------------
     // Lazy validity
     // ---------------------------------------------------------------------
 
-    /// @dev Every combination of sale, round trip, activation, multiplier override and tracking outage.
+    /// @dev Every combination of sale, round trip, activation, multiplier override and the consumer role moving away
+    /// before the transfers.
     function check_ValidityPredicate(
         bool sold,
         bool roundTrip,
@@ -242,6 +244,7 @@ contract RouterDiamondHalmosTest is Test {
         uint16 overrideBps,
         bool trackingDown
     ) public {
+        if (trackingDown) registry.setActiveConsumer(address(0));
         if (upgraded) registry.activate(ID, 3);
         if (roundTrip) {
             collection.transfer(ID, CAROL);
@@ -252,7 +255,6 @@ contract RouterDiamondHalmosTest is Test {
             vm.assume(overrideBps >= 10_000 && overrideBps <= 12_500);
             registry.setMultiplierOverride(ID, overrideBps);
         }
-        if (trackingDown) statics.setMode(MockStaticsDiamond.Mode.Revert);
 
         uint16 live = registry.multiplierBps(ID);
         bool expectedValid = !sold && (trackingDown || !roundTrip) && live >= 11_000;
@@ -262,12 +264,12 @@ contract RouterDiamondHalmosTest is Test {
 
     /// @dev Whatever happened to the Operator, a claim either pays its current owner-registrant or pays nothing.
     function check_StaleRegistrationIsNeverPaid(bool sold, bool roundTrip, bool trackingDown, address caller) public {
+        if (trackingDown) registry.setActiveConsumer(address(0));
         if (roundTrip) {
             collection.transfer(ID, CAROL);
             collection.transfer(ID, ALICE);
         }
         if (sold) collection.transfer(ID, BOB);
-        if (trackingDown) statics.setMode(MockStaticsDiamond.Mode.Revert);
         bool validBefore = router.registrationStatus(ID) == RegistrationStatus.Valid;
 
         uint256 routerBefore = token.balanceOf(address(router));
@@ -279,8 +281,8 @@ contract RouterDiamondHalmosTest is Test {
         }
     }
 
-    function check_ClaimsSurviveTrackingOutage(bool viewReverts) public {
-        statics.setMode(viewReverts ? MockStaticsDiamond.Mode.Revert : MockStaticsDiamond.Mode.Malformed);
+    function check_ClaimsSurviveTrackingOutage(bool consumerCleared) public {
+        registry.setActiveConsumer(consumerCleared ? address(0) : address(0xC0FFEE));
         uint256 pending = router.pendingOperatorRewards(ID, address(token));
         vm.prank(ALICE);
         uint256 paid = router.claimOperatorRewards(ID, address(token), ALICE);

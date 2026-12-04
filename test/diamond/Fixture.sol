@@ -4,6 +4,7 @@ pragma solidity 0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {DiamondCutFacet} from "../../src/diamond/facets/DiamondCutFacet.sol";
 import {DiamondLoupeFacet} from "../../src/diamond/facets/DiamondLoupeFacet.sol";
+import {GenesisFacet} from "../../src/diamond/facets/GenesisFacet.sol";
 import {GovernanceFacet} from "../../src/diamond/facets/GovernanceFacet.sol";
 import {OperatorFacet} from "../../src/diamond/facets/OperatorFacet.sol";
 import {RewardAssetFacet} from "../../src/diamond/facets/RewardAssetFacet.sol";
@@ -17,13 +18,14 @@ import {FacetCut, FacetCutAction, RouterConstants} from "../../src/diamond/share
 import {MockERC20} from "../mocks/MockTokens.sol";
 import {
     MockActivationRegistry,
+    MockFeeReceiver,
     MockGenesisCollection,
     MockGenesisVault,
-    MockRoleAuthority,
-    MockStaticsDiamond
+    MockRoleAuthority
 } from "./mocks/MockStaticsSystem.sol";
 
-/// @dev Deploys the Router Diamond against a mock Statics system with transfer tracking started.
+/// @dev Deploys the Router Diamond against a mock Genesis system, with the router as the registry's consumer.
+/// The fee receiver's distributor role is left to the tests that use it.
 abstract contract RouterFixture is Test {
     uint256 internal constant RAY = 1e27;
     uint64 internal constant MATURITY = 6 hours;
@@ -34,11 +36,15 @@ abstract contract RouterFixture is Test {
     address internal contributor = makeAddr("contributor");
     address internal receiver = makeAddr("receiver");
     address internal outsider = makeAddr("outsider");
+    address internal treasury = makeAddr("treasury");
+    uint16 internal constant SHARE_BPS = 4_000;
 
     MockGenesisVault internal vault;
     MockGenesisCollection internal collection;
     MockActivationRegistry internal registry;
-    MockStaticsDiamond internal statics;
+    MockERC20 internal staticsToken;
+    MockERC20 internal numeraireToken;
+    MockFeeReceiver internal feeReceiver;
     MockRoleAuthority internal authority;
     OperatorFeeRouterInit internal initializer;
     IOperatorFeeRouterDiamond internal router;
@@ -51,6 +57,7 @@ abstract contract RouterFixture is Test {
         address deposits;
         address operators;
         address views;
+        address genesis;
     }
 
     Facets internal facets;
@@ -61,12 +68,18 @@ abstract contract RouterFixture is Test {
         collection = new MockGenesisCollection(address(vault));
         registry = new MockActivationRegistry(address(collection));
         collection.bindActivationRegistry(address(registry));
-        statics = new MockStaticsDiamond(address(collection), address(vault));
-        registry.setActiveConsumer(address(statics));
-        statics.startTracking();
+        staticsToken = new MockERC20("Statics", "STATICS");
+        numeraireToken = new MockERC20("Wrapped Ether", "WETH");
+        feeReceiver = new MockFeeReceiver(address(staticsToken), address(numeraireToken));
         authority = new MockRoleAuthority();
         initializer = new OperatorFeeRouterInit();
         router = _deployRouter(address(authority));
+        _acceptConsumer();
+    }
+
+    function _acceptConsumer() internal {
+        registry.proposeConsumer(address(router));
+        router.acceptGenesisConsumerRole();
     }
 
     function _deployFacets() internal returns (Facets memory deployed) {
@@ -77,10 +90,11 @@ abstract contract RouterFixture is Test {
         deployed.deposits = address(new RewardDepositFacet());
         deployed.operators = address(new OperatorFacet());
         deployed.views = address(new RouterViewFacet());
+        deployed.genesis = address(new GenesisFacet());
     }
 
     function _cuts(Facets memory deployed) internal pure returns (FacetCut[] memory cuts) {
-        cuts = new FacetCut[](7);
+        cuts = new FacetCut[](8);
         cuts[0] = FacetCut(deployed.cut, FacetCutAction.Add, RouterSelectors.diamondCut());
         cuts[1] = FacetCut(deployed.loupe, FacetCutAction.Add, RouterSelectors.diamondLoupe());
         cuts[2] = FacetCut(deployed.governance, FacetCutAction.Add, RouterSelectors.governance());
@@ -88,16 +102,17 @@ abstract contract RouterFixture is Test {
         cuts[4] = FacetCut(deployed.deposits, FacetCutAction.Add, RouterSelectors.rewardDeposits());
         cuts[5] = FacetCut(deployed.operators, FacetCutAction.Add, RouterSelectors.operators());
         cuts[6] = FacetCut(deployed.views, FacetCutAction.Add, RouterSelectors.views());
+        cuts[7] = FacetCut(deployed.genesis, FacetCutAction.Add, RouterSelectors.genesis());
     }
 
-    function _initCalldata(address collection_, address registry_, address vault_, address statics_)
+    function _initCalldata(address collection_, address feeReceiver_, address treasury_, uint16 shareBps)
         internal
         pure
         returns (bytes memory)
     {
         return abi.encodeCall(
             OperatorFeeRouterInit.initialize,
-            (OperatorFeeRouterInit.InitParams(collection_, registry_, vault_, statics_))
+            (OperatorFeeRouterInit.InitParams(collection_, feeReceiver_, treasury_, shareBps))
         );
     }
 
@@ -109,7 +124,7 @@ abstract contract RouterFixture is Test {
                     authority_,
                     _cuts(facets),
                     address(initializer),
-                    _initCalldata(address(collection), address(registry), address(vault), address(statics))
+                    _initCalldata(address(collection), address(feeReceiver), treasury, SHARE_BPS)
                 )
             )
         );

@@ -5,74 +5,39 @@ import {IOperatorCollection} from "../../interfaces/IOperatorCollection.sol";
 import {IActivationRegistryReader} from "../interfaces/IActivationRegistryReader.sol";
 import {IRouterErrors} from "../interfaces/IRouterErrors.sol";
 import {IRouterEvents} from "../interfaces/IRouterEvents.sol";
-import {IStaticsTransferSource} from "../interfaces/IStaticsTransferSource.sol";
 import {
     OperatorAssetState,
     Registration,
     RegistrationStatus,
     RewardBook,
-    RouterConstants
+    RouterConstants,
+    TransferState
 } from "../shared/RouterTypes.sol";
 import {LibRewards} from "./LibRewards.sol";
 import {LibRouterStorage} from "./LibRouterStorage.sol";
 
-/// @notice Lazy registration validity against live Statics state, and registration transitions.
+/// @notice Lazy registration validity against the router's own transfer record, and registration transitions.
 library LibRegistration {
-    /// @dev A Statics transfer-view read costs about 10k gas. The cap turns a gas-exhausting view into an unavailable
-    /// one, so claims fall back to the owner and multiplier checks instead of failing. Starving the read below its
-    /// real cost would leave the caller too little gas to finish (EIP-150), so the cap cannot be used to skip it.
-    uint256 internal constant STATICS_VIEW_GAS = 100_000;
-
     // ---------------------------------------------------------------------
-    // Live reads
+    // Reads
     // ---------------------------------------------------------------------
 
-    /// @notice Reads the Statics transfer record. Returns `ok == false` on revert or malformed data.
-    function readTransferState(LibRouterStorage.Layout storage l, uint256 operatorId)
+    /// @notice The transfer record written by `onGenesisTransition`.
+    function transferState(LibRouterStorage.Layout storage l, uint256 operatorId)
         internal
         view
-        returns (bool ok, uint64 nonce, uint64 lastTransferAt)
+        returns (uint64 nonce, uint64 lastTransferAt)
     {
-        (bool success, uint256 rawNonce, uint256 rawLastTransferAt) = _staticsRead(
-            l.staticsDiamond, abi.encodeCall(IStaticsTransferSource.genesisTransferState, (operatorId)), 64
-        );
-        if (!success || rawNonce > type(uint64).max || rawLastTransferAt > type(uint64).max) return (false, 0, 0);
-        return (true, uint64(rawNonce), uint64(rawLastTransferAt));
+        TransferState storage record = l.transfers[operatorId];
+        return (record.nonce, record.lastTransferAt);
     }
 
-    /// @notice Reads Tracking Start. Returns `ok == false` on revert or malformed data.
-    function readTrackingStart(LibRouterStorage.Layout storage l) internal view returns (bool ok, uint64 startedAt) {
-        (bool success, uint256 raw,) = _staticsRead(
-            l.staticsDiamond, abi.encodeCall(IStaticsTransferSource.genesisTransferTrackingStartedAt, ()), 32
-        );
-        if (!success || raw > type(uint64).max) return (false, 0);
-        return (true, uint64(raw));
-    }
-
-    /// @dev Calls a Statics view under the gas cap and copies at most two words of its response into scratch space.
-    /// The response's size is checked without copying it, so an oversized response costs the caller nothing beyond
-    /// the cap. `ok` requires a successful call returning exactly `expectedSize` bytes; `second` is meaningful only
-    /// when `expectedSize` is 64.
-    function _staticsRead(address target, bytes memory callData, uint256 expectedSize)
-        private
-        view
-        returns (bool ok, uint256 first, uint256 second)
-    {
-        uint256 gasCap = STATICS_VIEW_GAS;
-        assembly ("memory-safe") {
-            let success := staticcall(gasCap, target, add(callData, 0x20), mload(callData), 0x00, 0x40)
-            ok := and(success, eq(returndatasize(), expectedSize))
-            first := mload(0x00)
-            second := mload(0x20)
-        }
-    }
-
-    /// @notice True while tracking has started and the Statics Diamond is the registry's active consumer.
+    /// @notice True while tracking has started and the router is still the registry's active consumer. If the
+    /// consumer moves elsewhere the nonces stop, so new registrations stop with them.
     function trackingActive(LibRouterStorage.Layout storage l) internal view returns (bool active, uint64 startedAt) {
-        bool ok;
-        (ok, startedAt) = readTrackingStart(l);
-        if (!ok || startedAt == 0) return (false, 0);
-        active = IActivationRegistryReader(l.activationRegistry).activeConsumer() == l.staticsDiamond;
+        startedAt = l.trackingStartedAt;
+        if (startedAt == 0) return (false, 0);
+        active = IActivationRegistryReader(l.activationRegistry).activeConsumer() == address(this);
     }
 
     function readOwner(LibRouterStorage.Layout storage l, uint256 operatorId) internal view returns (address) {
@@ -100,7 +65,7 @@ library LibRegistration {
         return base + l.maturityDelay;
     }
 
-    /// @notice Validity of `registration` against live owner, nonce (when readable) and multiplier.
+    /// @notice Validity of `registration` against live owner, recorded nonce and live multiplier.
     function status(LibRouterStorage.Layout storage l, uint256 operatorId, Registration memory registration)
         internal
         view
@@ -108,8 +73,7 @@ library LibRegistration {
     {
         if (registration.weight == 0) return (RegistrationStatus.None, 0);
         if (readOwner(l, operatorId) != registration.owner) return (RegistrationStatus.Stale, 0);
-        (bool ok, uint64 nonce,) = readTransferState(l, operatorId);
-        if (ok && nonce != registration.nonce) return (RegistrationStatus.Stale, 0);
+        if (l.transfers[operatorId].nonce != registration.nonce) return (RegistrationStatus.Stale, 0);
         liveMultiplierBps = readMultiplier(l, operatorId);
         if (liveMultiplierBps < registration.weight) return (RegistrationStatus.Stale, liveMultiplierBps);
         return (RegistrationStatus.Valid, liveMultiplierBps);

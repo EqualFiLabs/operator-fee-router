@@ -5,7 +5,6 @@ import {IRouterEvents} from "../../src/diamond/interfaces/IRouterEvents.sol";
 import {RegistrationStatus, SyncResult} from "../../src/diamond/shared/RouterTypes.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
 import {RouterFixture} from "./Fixture.sol";
-import {MockStaticsDiamond} from "./mocks/MockStaticsSystem.sol";
 
 contract ValidityTest is RouterFixture {
     MockERC20 internal token;
@@ -47,27 +46,6 @@ contract ValidityTest is RouterFixture {
         assertEq(uint8(router.registrationStatus(1)), uint8(RegistrationStatus.Stale));
         router.syncOperator(1);
         assertEq(router.pendingOperatorRewards(2, address(token)), 100 ether);
-    }
-
-    function test_RoundTripWhileTrackingDownDetectedThroughActivationReset() public {
-        _give(3, carol);
-        registry.activate(3, 2);
-        _mature();
-        _register(3, carol);
-        statics.setMode(MockStaticsDiamond.Mode.Revert);
-        collection.transfer(3, outsider);
-        collection.transfer(3, carol);
-        assertEq(uint8(router.registrationStatus(3)), uint8(RegistrationStatus.Stale));
-    }
-
-    function test_RoundTripWhileTrackingDownWithoutActivationIsNotDetected() public {
-        statics.setMode(MockStaticsDiamond.Mode.Revert);
-        collection.transfer(1, carol);
-        collection.transfer(1, alice);
-        // Documented limitation: with the nonce unreadable and no tier to reset, only the owner check remains.
-        assertEq(uint8(router.registrationStatus(1)), uint8(RegistrationStatus.Valid));
-        statics.setMode(MockStaticsDiamond.Mode.Normal);
-        assertEq(uint8(router.registrationStatus(1)), uint8(RegistrationStatus.Stale));
     }
 
     function test_RecoveryToVaultForfeits() public {

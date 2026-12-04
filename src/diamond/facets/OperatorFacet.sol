@@ -3,6 +3,7 @@ pragma solidity 0.8.38;
 
 import {IOperators} from "../interfaces/IOperators.sol";
 import {LibExactTransfer} from "../libraries/LibExactTransfer.sol";
+import {LibGenesisFees} from "../libraries/LibGenesisFees.sol";
 import {LibRegistration} from "../libraries/LibRegistration.sol";
 import {LibRewards} from "../libraries/LibRewards.sol";
 import {LibRouterStorage} from "../libraries/LibRouterStorage.sol";
@@ -21,6 +22,7 @@ contract OperatorFacet is IOperators, RouterModifiers {
     function registerOperator(uint256 operatorId) external nonReentrant {
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
         (uint64 nonce, uint16 weight) = _prepareRegistration(l, operatorId, _requireTracking(l));
+        LibGenesisFees.collect(l);
         _register(l, operatorId, nonce, weight);
     }
 
@@ -36,6 +38,7 @@ contract OperatorFacet is IOperators, RouterModifiers {
         for (uint256 i; i < count; ++i) {
             (nonces[i], weights[i]) = _prepareRegistration(l, operatorIds[i], trackingStartedAt);
         }
+        LibGenesisFees.collect(l);
         for (uint256 i; i < count; ++i) {
             _register(l, operatorIds[i], nonces[i], weights[i]);
         }
@@ -117,10 +120,8 @@ contract OperatorFacet is IOperators, RouterModifiers {
         private
         returns (uint64 nonce, uint16 weight)
     {
-        bool ok;
         uint64 lastTransferAt;
-        (ok, nonce, lastTransferAt) = LibRegistration.readTransferState(l, operatorId);
-        if (!ok) revert TransferTrackingUnavailable();
+        (nonce, lastTransferAt) = LibRegistration.transferState(l, operatorId);
 
         address owner = LibRegistration.readOwner(l, operatorId);
         if (msg.sender != owner) revert NotOperatorOwner(operatorId, msg.sender, owner);
@@ -154,6 +155,7 @@ contract OperatorFacet is IOperators, RouterModifiers {
             return SyncResult.Forfeited;
         }
         if (liveMultiplierBps > registration.weight) {
+            LibGenesisFees.collect(l);
             LibRegistration.upgrade(l, operatorId, liveMultiplierBps);
             return SyncResult.Upgraded;
         }

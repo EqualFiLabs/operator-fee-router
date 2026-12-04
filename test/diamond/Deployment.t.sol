@@ -5,7 +5,7 @@ import {DeployOperatorFeeRouterDiamond} from "../../script/DeployOperatorFeeRout
 import {OperatorFeeRouterTimelock} from "../../src/OperatorFeeRouterTimelock.sol";
 import {RouterFixture} from "./Fixture.sol";
 
-/// @dev Points the script at the fixture's mock Statics system and keeps it from writing deployment evidence. The
+/// @dev Points the script at the fixture's mock Genesis system and keeps it from writing deployment evidence. The
 /// deployer is set directly: the process environment is shared with test suites running in parallel.
 contract DeployDiamondHarness is DeployOperatorFeeRouterDiamond {
     Dependencies internal mocked;
@@ -48,7 +48,13 @@ contract DeploymentTest is RouterFixture {
         script = new DeployDiamondHarness();
         script.setMocks(
             DeployOperatorFeeRouterDiamond.Dependencies(
-                address(collection), address(registry), address(vault), address(statics), address(authority)
+                address(collection),
+                address(registry),
+                address(vault),
+                address(feeReceiver),
+                treasury,
+                SHARE_BPS,
+                address(authority)
             ),
             deployer
         );
@@ -58,10 +64,12 @@ contract DeploymentTest is RouterFixture {
         vm.chainId(4_663);
         DeployOperatorFeeRouterDiamond.Deployment memory deployment = script.run();
         assertEq(deployment.diamond.authority(), address(authority));
-        assertEq(deployment.diamond.facetAddresses().length, 7);
-        assertEq(deployment.diamond.staticsDiamond(), address(statics));
-        bytes4[][7] memory selectors = script.facetSelectors();
-        for (uint256 i; i < 7; ++i) {
+        assertEq(deployment.diamond.facetAddresses().length, 8);
+        assertEq(deployment.diamond.feeReceiver(), address(feeReceiver));
+        // Tracking starts at the consumer handoff, after deployment.
+        assertFalse(deployment.diamond.transferTrackingAvailable());
+        bytes4[][8] memory selectors = script.facetSelectors();
+        for (uint256 i; i < 8; ++i) {
             assertEq(
                 abi.encode(deployment.diamond.facetFunctionSelectors(deployment.facets[i])), abi.encode(selectors[i])
             );
@@ -69,15 +77,6 @@ contract DeploymentTest is RouterFixture {
         vm.expectRevert();
         vm.prank(deployer);
         deployment.diamond.finalize();
-    }
-
-    function test_RejectsADeploymentThatCannotRegister() public {
-        vm.chainId(4_663);
-        registry.setActiveConsumer(address(0));
-        vm.expectRevert(
-            abi.encodeWithSelector(DeployOperatorFeeRouterDiamond.DeploymentMismatch.selector, "transfer tracking")
-        );
-        script.run();
     }
 
     function test_RejectsOtherChains() public {

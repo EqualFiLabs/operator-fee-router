@@ -136,7 +136,6 @@ contract GasTest is RouterFixture {
         vm.cool(address(router));
         vm.cool(address(collection));
         vm.cool(address(registry));
-        vm.cool(address(statics));
         for (uint256 i; i < tokens.length; ++i) {
             vm.cool(address(tokens[i]));
         }

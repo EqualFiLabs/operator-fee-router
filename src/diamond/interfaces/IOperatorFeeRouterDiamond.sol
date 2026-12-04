@@ -4,6 +4,7 @@ pragma solidity 0.8.38;
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {IDiamondCut} from "./IDiamondCut.sol";
 import {IDiamondLoupe} from "./IDiamondLoupe.sol";
+import {IGenesisRoles} from "./IGenesisRoles.sol";
 import {IOperators} from "./IOperators.sol";
 import {IRewardAssets} from "./IRewardAssets.sol";
 import {IRewardDeposits} from "./IRewardDeposits.sol";
@@ -19,5 +20,6 @@ interface IOperatorFeeRouterDiamond is
     IRewardAssets,
     IRewardDeposits,
     IOperators,
-    IRouterViews
+    IRouterViews,
+    IGenesisRoles
 {}

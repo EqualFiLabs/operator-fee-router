@@ -6,7 +6,6 @@ import {IRouterEvents} from "../../src/diamond/interfaces/IRouterEvents.sol";
 import {RegistrationStatus} from "../../src/diamond/shared/RouterTypes.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
 import {RouterFixture} from "./Fixture.sol";
-import {MockStaticsDiamond} from "./mocks/MockStaticsSystem.sol";
 
 contract RegistrationTest is RouterFixture {
     MockERC20 internal token;
@@ -59,18 +58,15 @@ contract RegistrationTest is RouterFixture {
     }
 
     function test_MaturityRunsFromTrackingStartForTokensMovedBeforeIt() public {
-        statics = new MockStaticsDiamond(address(collection), address(vault));
-        registry.setActiveConsumer(address(0));
-        _give(3, alice); // moved while untracked
-        registry.setActiveConsumer(address(statics));
         router = _deployRouter(address(authority));
+        _give(3, alice); // moved while untracked
 
         vm.expectRevert(IRouterErrors.TransferTrackingUnavailable.selector);
         _register(3, alice);
         assertEq(router.eligibleAt(3), 0);
 
         vm.warp(block.timestamp + 1 days);
-        statics.startTracking();
+        _acceptConsumer();
         uint64 expected = uint64(block.timestamp) + MATURITY;
         assertEq(router.eligibleAt(3), expected);
         vm.warp(expected - 1);
@@ -221,7 +217,7 @@ contract RegistrationTest is RouterFixture {
         assertFalse(router.transferTrackingAvailable());
         vm.expectRevert(IRouterErrors.TransferTrackingUnavailable.selector);
         _register(1, alice);
-        registry.setActiveConsumer(address(statics));
+        registry.setActiveConsumer(address(router));
         assertTrue(router.transferTrackingAvailable());
         _register(1, alice);
     }
