@@ -9,6 +9,10 @@ tooling and a release-candidate review follow.
 New code goes under `src/diamond/` and `test/diamond/`. The V1 sources and tests stay as they are. The existing CI
 already runs `forge build --sizes`, the security-profile tests and Halmos, so new suites join those jobs automatically.
 
+Groups 1–16 built the router against a transfer record kept by the Statics Diamond. Group 17 replaces that with the
+router taking the Genesis consumer and distributor roles itself, so the references to `IStaticsTransferSource` and the
+Statics view in earlier groups describe the code as it was then.
+
 Each top-level group is one or two commits.
 
 ## Tasks
@@ -251,9 +255,58 @@ Each top-level group is one or two commits.
 
 - [x] 16. Checkpoint: all tests, formal runs and CI pass on the safeguards, and formal results are summarized.
 
+- [ ] 17. Genesis roles
+  - [ ] 17.1 Router-recorded transfers
+    - Details:
+      - New `GenesisFacet` consumer callback (`onGenesisTransition`) and permissionless `acceptGenesisConsumerRole`.
+      - New `TransferState` record; `LibRegistration` reads it and checks that the router is the active consumer.
+      - Removed `IStaticsTransferSource` and the gas-capped Statics view reads.
+    - _Requirements: 6.3, 7.1, 14, 18_
+  - [ ] 17.2 Derived initialization
+    - Details: `InitParams(operatorCollection, feeReceiver, treasury, genesisRewardShareBps)`; the registry, vault,
+      STATICS and numeraire are read from the collection and Fee Receiver. `feeReceiver` takes the old
+      `staticsDiamond` slot and the Genesis fields are appended.
+    - _Requirements: 3_
+  - [ ] 17.3 Fee distribution
+    - Details: new `LibGenesisFees`; `harvestGenesisFees`, `acceptGenesisDistributorRole`, the share and treasury
+      setters; collection before registration and weight upgrades, at most once per call.
+    - _Requirements: 6.10, 9.4, 20_
+  - [ ] 17.4 Recovery distribution
+    - Details: the vault and Fee Receiver recovery interface; new `LibRewards.credit`.
+    - _Requirements: 8.7, 21_
+  - [ ] 17.5 Tests
+    - Details: new `GenesisRoles.t.sol`; reworked `DegradedTracking.t.sol`, `Initialization.t.sol` and the mocks; the
+      invariant handler drives fee collection and recovery and checks the fee split.
+    - _Requirements: 3, 6.10, 9.4, 14, 18, 20, 21 (Properties 15, 19–22)_
+  - [ ] 17.6 Fork
+    - Details: new `fork/RouterGenesisHandoffFork.t.sol` at a pinned chain 4663 block: deploys through the real script,
+      runs the Genesis Handoff against the deployed contracts, then sales, round trips, activations, fees from real
+      swaps, a credit default and recovery, and caller checks. Replaces `fork/RouterDiamondFork.t.sol`.
+    - _Requirements: 19.5, 22_
+  - [ ] 17.7 Deployment tooling
+    - Details: the deploy script installs eight facets and records the Fee Receiver, Treasury and share; the
+      finalizer rebuilds the new initializer call, checks the settings when writing the final manifest, and requires
+      both Genesis roles before finalization.
+    - _Requirements: 19.3, 19.6, 19.7_
+  - [ ] 17.8 Formal verification
+    - Details: the Certora harness includes `GenesisFacet`, so the parametric rules cover the new entry points; a new
+      rule proves the exact fee split; the configuration rule covers the share and treasury. The Halmos registration
+      gate uses the consumer check.
+    - _Requirements: 11, 20 (Properties 1, 2, 20, 22)_
+  - [ ] 17.9 Docs: README, architecture, deployment runbook (Genesis Handoff), formal results summary.
+    - _Requirements: 19, 22_
+
+- [ ] 18. Upgrade rehearsal
+  - [ ] 18.1 A fork check that applies a proposed cut and then runs an Operator transfer, a registration and a claim,
+    run before every cut executes. Built with the adversarial fork suite.
+    - _Requirements: 19.8_
+
+- [ ] 19. Checkpoint: all tests, formal runs and CI pass on the Genesis roles, and formal results are summarized.
+
 ## External Changes (tracked outside this repository)
 
-- Statics: remove the router transfer callback and binding; keep transfer-state views and monotonic nonces.
-- Statics: wipe Diamond Genesis registration on owner-changing transfers.
+- Statics: none. The deployed Genesis contracts are used as they are; the Statics Diamond transfer-tracking change is
+  withdrawn, along with the separate registration wipe.
+- Genesis Owner: the Genesis Handoff, after full-match verification and asset registration.
 - Bonanza: flush tip, router approval as a BONANZA consumer, and repointing to the new router.
 - Rooms: repointing to the new router.
