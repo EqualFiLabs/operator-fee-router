@@ -2,6 +2,7 @@
 """Publish the Router Diamond's final manifest only after the chain matches every candidate field.
 
 Usage: python3 -I script/finalize-diamond-deployment.py DIAMOND_TX [CANDIDATE_JSON]
+       python3 -I script/finalize-diamond-deployment.py --before-finalize [MANIFEST_JSON]
 
 Run from the release checkout after `forge build` and `scripts/check-metadata.sh`. The finalizer reads the release
 artifacts from forge's configured output directory and requires:
@@ -10,6 +11,11 @@ artifacts from forge's configured output directory and requires:
 - each facet's recorded selectors to be exactly its artifact's ABI;
 - the Diamond's creation transaction input to equal the Diamond's release creation code followed by the constructor
   arguments rebuilt from the candidate (authority, cuts, initializer and initializer calldata).
+
+`--before-finalize` writes nothing. Run it before `finalize()` executes: it requires every installed facet's runtime
+code to equal a distinct release facet, every release facet to be installed, the loupe to route exactly each facet's
+release selectors to it, and the dependencies and transfer tracking to match the final manifest. Facets are matched by
+code, not address, so a reviewed pre-finalization upgrade passes when the checkout is that upgrade's release.
 
 Load ROBINHOOD_MAINNET from the private RPC configuration first. RPC failures are reported without endpoint details,
 and a failed check leaves any previous final manifest untouched.
@@ -42,6 +48,8 @@ HASH = re.compile(r"^0x[0-9a-fA-F]{64}$")
 SELECTOR = re.compile(r"^0x[0-9a-fA-F]{8}$")
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CANDIDATE = ROOT / "deployments/4663/operator-fee-router-diamond.candidate.json"
+FINAL_MANIFEST = "operator-fee-router-diamond.json"
+BEFORE_FINALIZE = "--before-finalize"
 METADATA_CHECK = ROOT / "scripts/check-metadata.sh"
 DIAMOND_ARTIFACT = "OperatorFeeRouterDiamond"
 INIT_ARTIFACT = "OperatorFeeRouterInit"
@@ -302,12 +310,67 @@ def verify(candidate, transaction, artifacts):
     }
 
 
+def verify_before_finalize(manifest, artifacts):
+    """Require the live Diamond to be exactly the release build, so that `finalize()` freezes audited code."""
+    diamond = manifest["diamond"]
+    same(cast("chain-id"), CHAIN_ID, "chain ID")
+    # The Diamond itself cannot change after deployment; this binds the check to the recorded deployment.
+    same(cast("codehash", diamond), manifest["diamondCodehash"], "Diamond runtime code hash")
+    same(call(diamond, "finalized()(bool)"), "false", "finalization state")
+
+    installed = parse_list(call(diamond, "facetAddresses()(address[])"))
+    unmatched = set(FACETS)
+    for facet in installed:
+        try:
+            deployed = hex_bytes(cast("code", facet))
+        except ValueError:
+            raise Failure(f"Facet {facet} runtime code is unreadable")
+        name = next((n for n in sorted(unmatched) if artifacts[n]["runtime"] == deployed), None)
+        if name is None:
+            raise Failure(f"Installed facet {facet} is not a release facet, or duplicates one")
+        unmatched.remove(name)
+        selectors = parse_list(call(diamond, "facetFunctionSelectors(address)(bytes4[])", facet))
+        released = sorted("0x" + selector.lower() for selector in artifacts[name]["methods"].values())
+        if sorted(selectors) != released:
+            raise Failure(f"{name} routes selectors other than its release artifact's")
+        for selector in selectors:
+            same(call(diamond, "facetAddress(bytes4)(address)", selector), facet, f"{name} routing of {selector}")
+    if unmatched:
+        raise Failure("Release facets not installed: " + ", ".join(sorted(unmatched)))
+
+    for key in DEPENDENCIES:
+        same(call(diamond, f"{key}()(address)"), manifest[key], key)
+    # Dependencies cannot change after finalization, so tracking must already work through them.
+    same(call(diamond, "transferTrackingAvailable()(bool)"), "true", "transfer tracking availability")
+
+
+def check_before_finalize(manifest_path):
+    try:
+        try:
+            manifest = json.loads(manifest_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            raise Failure("Final manifest is unreadable")
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("deploymentReceipt"), dict):
+            raise Failure("Final manifest is incomplete or malformed")
+        validate_candidate(manifest)
+        verify_before_finalize(manifest, release_artifacts())
+    except Failure as failure:
+        print(failure, file=sys.stderr)
+        return 1
+    print("The live Diamond matches the release build")
+    return 0
+
+
 def main(argv):
+    if len(argv) in (2, 3) and argv[1] == BEFORE_FINALIZE:
+        default = DEFAULT_CANDIDATE.parent / FINAL_MANIFEST
+        return check_before_finalize(Path(argv[2]) if len(argv) == 3 else default)
     if len(argv) not in (2, 3):
         print(f"Usage: {argv[0]} DIAMOND_TX [CANDIDATE_JSON]", file=sys.stderr)
+        print(f"       {argv[0]} {BEFORE_FINALIZE} [MANIFEST_JSON]", file=sys.stderr)
         return 1
     candidate_path = Path(argv[2]) if len(argv) == 3 else DEFAULT_CANDIDATE
-    destination = candidate_path.parent / "operator-fee-router-diamond.json"
+    destination = candidate_path.parent / FINAL_MANIFEST
     try:
         # Freeze the candidate used by every check.
         try:

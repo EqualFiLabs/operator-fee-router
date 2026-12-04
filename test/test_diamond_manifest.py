@@ -98,10 +98,22 @@ facets = candidate["facets"]
 if mode == "rpc-error":
     print("private endpoint failure", file=sys.stderr); sys.exit(1)
 
+UPGRADED = "0x" + "5a" * 20
+
+def live_facets():
+    """The loupe's view: name -> (address, selectors), after the scenario's drift."""
+    live = {name: (f["address"], list(f["selectors"])) for name, f in facets.items()}
+    operator = live["OperatorFacet"]
+    if mode == "upgraded": live["OperatorFacet"] = (UPGRADED, operator[1])
+    if mode == "dropped-selector": live["OperatorFacet"] = (operator[0], operator[1][:-1])
+    if mode == "missing-facet": del live["RouterViewFacet"]
+    return live
+
 def contract_at(address):
     if address.lower() == candidate["diamond"].lower(): return "OperatorFeeRouterDiamond", candidate["diamondCodehash"]
     if address.lower() in (candidate["init"].lower(), os.environ["ALTERNATE_INIT"].lower()):
         return "OperatorFeeRouterInit", candidate["initCodehash"]
+    if mode == "upgraded" and address.lower() == UPGRADED: return "OperatorFacet", facets["OperatorFacet"]["codehash"]
     for name, facet in facets.items():
         if address.lower() == facet["address"].lower(): return name, facet["codehash"]
     return None, "0x" + "00" * 32
@@ -125,6 +137,7 @@ elif a[0] == "tx":
 elif a[0] == "codehash":
     value = contract_at(a[1])[1]
     if mode == "wrong-code" and a[1] == facets["OperatorFacet"]["address"]: value = "0x" + "ee" * 32
+    if mode == "wrong-diamond-code" and a[1] == candidate["diamond"]: value = "0x" + "ee" * 32
     print(value)
 elif a[0] == "code":
     name = contract_at(a[1])[0]
@@ -133,13 +146,17 @@ elif a[0] == "code":
 elif a[0] == "call":
     signature = a[2]
     if signature == "facetAddresses()(address[])":
-        values = [f["address"] for f in facets.values()]
+        values = [address for address, _ in live_facets().values()]
         if mode == "extra-facet": values.append("0x" + "ab" * 20)
         print("[" + ", ".join(values) + "]")
     elif signature == "facetFunctionSelectors(address)(bytes4[])":
-        selectors = next(f["selectors"] for f in facets.values() if f["address"].lower() == a[3].lower())
+        selectors = next((s for address, s in live_facets().values() if address.lower() == a[3].lower()), [])
         if mode == "wrong-selectors": selectors = list(reversed(selectors))
         print("[" + ", ".join(selectors) + "]")
+    elif signature == "facetAddress(bytes4)(address)":
+        routed = next((address for address, s in live_facets().values() if a[3].lower() in s), "0x" + "00" * 20)
+        if mode == "misrouted" and a[3].lower() == facets["OperatorFacet"]["selectors"][0]: routed = "0x" + "00" * 20
+        print(routed)
     elif signature == "authority()(address)": print("0x" + "bb" * 20 if mode == "wrong-authority" else candidate["authority"])
     elif signature == "pendingAuthority()(address)": print("0x" + "00" * 20)
     elif signature == "finalized()(bool)": print("true" if mode == "finalized" else "false")
@@ -203,15 +220,25 @@ class DiamondManifestTest(unittest.TestCase):
                     for name, a in ARTIFACTS.items()}
         return "0x" + self.finalizer.expected_creation_input(chain, released).hex()
 
-    def run_command(self, scenario="success", receipt_format="flat", chain=CANDIDATE):
+    def run_command(self, scenario="success", receipt_format="flat", chain=CANDIDATE, args=None):
         return subprocess.run(
-            ["python3", "-I", str(FINALIZER), TX, str(self.candidate)],
+            ["python3", "-I", str(FINALIZER), *(args or (TX, str(self.candidate)))],
             env={**os.environ, "CAST_BIN": str(self.directory / "cast"), "FORGE_BIN": str(self.directory / "forge"),
                  "FAKE_OUT": str(self.out), "ROBINHOOD_MAINNET": "unused-test-endpoint", "SCENARIO": scenario,
                  "RECEIPT_FORMAT": receipt_format, "CANDIDATE": json.dumps(chain), "ARTIFACTS": json.dumps(ARTIFACTS),
                  "ALTERNATE_INIT": ALTERNATE_INIT, "CREATION_INPUT": self.creation_input(chain)},
             capture_output=True, text=True,
         )
+
+    def run_before_finalize(self, scenario="success"):
+        return self.run_command(scenario, args=("--before-finalize", str(self.destination)))
+
+    def write_final_manifest(self):
+        manifest = dict(CANDIDATE, deploymentReceipt={"transactionHash": TX, "blockNumber": "0x10",
+                                                       "blockHash": "0x" + "77" * 32, "contractAddress": DIAMOND})
+        text = json.dumps(manifest)
+        self.destination.write_text(text)
+        return text
 
     def assert_rejected(self, result, message=None):
         self.assertNotEqual(result.returncode, 0)
@@ -295,6 +322,54 @@ class DiamondManifestTest(unittest.TestCase):
 
     def test_runtime_code_must_match_its_release_artifact(self):
         self.assert_rejected(self.run_command("wrong-runtime"), "OperatorFacet runtime code differs")
+
+    def test_before_finalize_accepts_the_release_build(self):
+        # "upgraded": a reviewed cut moved OperatorFacet's selectors to a new copy of the same release code.
+        for scenario in ("success", "upgraded"):
+            with self.subTest(scenario=scenario):
+                original = self.write_final_manifest()
+                result = self.run_before_finalize(scenario)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("matches the release build", result.stdout)
+                self.assertEqual(self.destination.read_text(), original)
+
+    def test_before_finalize_rejects_drift_from_the_release_build(self):
+        cases = {
+            "finalized": "finalization state mismatch",
+            "extra-facet": "is not a release facet",
+            "wrong-runtime": "is not a release facet, or duplicates one",
+            "missing-facet": "Release facets not installed: RouterViewFacet",
+            "dropped-selector": "OperatorFacet routes selectors other than its release artifact's",
+            "misrouted": "OperatorFacet routing of",
+            "wrong-diamond-code": "Diamond runtime code hash mismatch",
+            "wrong-statics": "staticsDiamond mismatch",
+            "tracking-unavailable": "transfer tracking availability mismatch",
+            "wrong-chain": "chain ID mismatch",
+            "rpc-error": "RPC command failed",
+        }
+        for scenario, message in cases.items():
+            with self.subTest(scenario=scenario):
+                original = self.write_final_manifest()
+                result = self.run_before_finalize(scenario)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("private endpoint", result.stderr)
+                self.assertNotIn("unused-test-endpoint", result.stderr)
+                self.assertEqual(self.destination.read_text(), original)
+
+    def test_before_finalize_needs_the_final_manifest(self):
+        self.destination.write_text(json.dumps(CANDIDATE))
+        result = self.run_before_finalize()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Final manifest is incomplete or malformed", result.stderr)
+
+    def test_before_finalize_needs_metadata_checked_artifacts(self):
+        self.write_final_manifest()
+        path = self.out / "OperatorFacet.sol" / "OperatorFacet.json"
+        path.write_text(json.dumps(artifact(0x15, ARTIFACTS["OperatorFacet"]["methodIdentifiers"], metadata=False)))
+        result = self.run_before_finalize()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("metadata check", result.stderr)
 
     def test_release_artifacts_need_a_metadata_hash(self):
         path = self.out / "OperatorFacet.sol" / "OperatorFacet.json"
