@@ -63,7 +63,8 @@ before Finalization can be fixed without redeploying or migrating balances.
 5. THE Router Diamond SHALL hand over Authority in two steps (nominate, then accept) and SHALL allow the current
    Authority to cancel a nomination.
 6. IF a cut would route a selector to the Router Diamond's own address, THEN the cut SHALL revert.
-7. IF a cut would remove a loupe or ERC-165 selector, THEN the cut SHALL revert. Those selectors MAY be replaced.
+7. IF a cut would remove a loupe or ERC-165 selector, `diamondCut` or `finalize()`, THEN the cut SHALL revert. Those
+   selectors MAY be replaced.
 
 ### Requirement 2: Permanent Finalization
 
@@ -82,6 +83,10 @@ its rules cannot change afterwards.
 6. After Finalization, THE Router Diamond SHALL keep the configuration powers listed in Requirements 4, 12 and 13,
    unless the Authority renounces them explicitly.
 7. THE Authority SHALL be able to renounce authority only after Finalization.
+8. After Finalization, THE Router Diamond SHALL reject a selector change made through its shared cut logic by any
+   facet, not only through `diamondCut`.
+9. Before `finalize()` executes, the installed facets, their selectors and their runtime code SHALL be confirmed to
+   match the release build (Requirement 19.7).
 
 ### Requirement 3: Initialization and External Dependencies
 
@@ -355,6 +360,10 @@ be proven to match the source.
 5. THE deployment SHALL target Robinhood Chain, chain ID 4663, and SHALL be rehearsed on a mainnet fork first.
 6. THE final deployment record SHALL be written only after the Diamond's creation transaction input and every
    deployed contract's runtime code match the metadata-checked release build, and transfer tracking is available.
+7. THE deployment tooling SHALL provide a read-only check, run before `finalize()` executes, that passes only when the
+   Router Diamond is unfinalized, every installed facet's runtime code equals a distinct release facet, every release
+   facet is installed, the loupe routes exactly each facet's release selectors to it, the dependencies match the final
+   deployment record and transfer tracking is available.
 
 ## Non-Goals
 

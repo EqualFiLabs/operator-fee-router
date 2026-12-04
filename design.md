@@ -17,8 +17,11 @@ never block Statics transfers.
 1. **Constructor-time cut, no deployer admin.** The Diamond constructor installs all facets and runs the initializer in
    the deployment transaction. Authority goes straight to the router timelock, so no account exists that could
    configure the Diamond outside the timelock (Req 1, 3).
-2. **Finalization is a storage latch.** `finalize()` sets `cutsDisabled`. `diamondCut` checks the latch first, and no
-   code path clears it (Req 2).
+2. **Finalization is a storage latch.** `finalize()` sets `cutsDisabled`. The shared cut logic,
+   `LibDiamond.diamondCut`, checks the latch before any change, so neither `diamondCut` nor another facet calling that
+   logic can cut afterwards, and no code path clears it. Facet code can still write the Diamond's storage directly, so
+   the latch only freezes audited code if the installed facets are the release build; that is checked before
+   `finalize()` executes (Req 2, 19.7).
 3. **Authority is the existing router timelock.** Its 24-hour delay applies to cuts, finalization, deregistration,
    surplus recovery and Maturity Delay changes. Accounts holding `PROPOSER_ROLE` on that timelock act as Asset
    Managers, as in V1. If authority later moves to a non-AccessControl account, the role lookup fails closed (Req 4, 12,
@@ -152,8 +155,12 @@ function diamondCut(FacetCut[] calldata cuts, address init, bytes calldata data)
 
 - Add and Replace reject the Diamond's own address (`DiamondCannotBeFacet`): the fallback would call itself until it
   ran out of gas, and no later cut could run. (Req 1.6)
-- Remove rejects the four loupe selectors and `supportsInterface` (`LoupeSelectorRequired`), so the ERC-165 IDs
-  registered at initialization stay accurate. Replace is allowed. (Req 1.7)
+- Remove rejects the four loupe selectors, `supportsInterface`, `diamondCut` and `finalize` (`SelectorRequired`).
+  The ERC-165 IDs registered at initialization stay accurate. Removing `diamondCut` would stop upgrades while
+  `finalized()` still reported false, and removing `finalize` would make finalization and renouncing authority
+  impossible. Replace is allowed. (Req 1.7)
+- The latch check lives in `LibDiamond.diamondCut`, not in the facet, so it also covers any facet that calls the
+  library. (Req 2.8)
 
 ### `DiamondLoupeFacet`
 
@@ -437,7 +444,7 @@ storage-layout test pins both slots and field offsets.
 | 5 | Stale never paid | No claim transfers tokens for an ID whose stored owner ≠ `ownerOf`, whose stored nonce ≠ a readable live nonce, or whose Weight is above the live multiplier. | 7.1, 10.1, 10.2 |
 | 6 | Registration gate | A Registration exists only if, at creation, the caller was `ownerOf`, the owner was not the vault, tracking was available and maturity had elapsed. | 6.1–6.4, 14.1 |
 | 7 | Forfeit neutrality | Processing a stale registration leaves liability unchanged. The forfeited ID's entitlement after processing is zero, and it receives none of its own forfeiture. | 8.1, 8.4, 8.5 |
-| 8 | Finalization permanence | Once `cutsDisabled` is set, every `diamondCut` reverts, and the selector mapping and facet set never change again. | 2.2, 2.3 |
+| 8 | Finalization permanence | Once `cutsDisabled` is set, every `diamondCut` reverts, as does any other facet's call into the shared cut logic, and the selector mapping and facet set never change again through that logic. | 2.2, 2.3, 2.8 |
 | 9 | Finalization neutrality | `finalize()` writes only `cutsDisabled`. | 2.5 |
 | 10 | Single initialization | `initialize` succeeds at most once, and no function changes the dependency addresses. | 3.7, 3.8 |
 | 11 | Asset bounds | `rewardAssets.length ≤ 64`, and a deregistered address never becomes registered again. | 4.2, 4.3 |
@@ -447,7 +454,7 @@ storage-layout test pins both slots and field offsets.
 | 15 | Degraded liveness | When the transfer view reverts, claims by owner-valid registrations succeed and registrations revert. | 14.1, 14.2 |
 | 16 | Zero-weight hold | When `totalWeight == 0`, forfeitures add to the Held Forfeiture and the index does not move. The next distribution with nonzero weight drains the whole Held Forfeiture. | 8.3, 8.6 |
 | 17 | Batch isolation | Forfeitures triggered by a batch registration accrue only to Registrations that existed before the batch. | 6.9 |
-| 18 | Inspectable Diamond | No cut routes a selector to the Diamond itself, and no cut removes a loupe or ERC-165 selector. | 1.6, 1.7 |
+| 18 | Inspectable Diamond | No cut routes a selector to the Diamond itself, and no cut removes a loupe or ERC-165 selector, `diamondCut` or `finalize`. | 1.6, 1.7 |
 
 ## Error Handling
 
@@ -458,7 +465,7 @@ storage-layout test pins both slots and field offsets.
 - initialization: `AlreadyInitialized`, `ZeroAddress`, `AddressHasNoCode`, `InvalidCollectionSize`,
   `InvalidCollectionVault`, `InvalidCollectionRegistry`, `InvalidRegistryCollection`, `InvalidStaticsCollection`,
   `InvalidStaticsVault`;
-- Diamond: `FunctionNotFound`, `NativeAssetUnsupported`, `DiamondCannotBeFacet`, `LoupeSelectorRequired`;
+- Diamond: `FunctionNotFound`, `NativeAssetUnsupported`, `DiamondCannotBeFacet`, `SelectorRequired`;
 - reward assets: `RewardAssetAlreadyRegistered`, `RewardAssetNotRegistered`, `RewardAssetDisabled`,
   `RewardAssetPermanentlyDeregistered`, `RewardAssetNotClaimOnly`, `RewardAssetLimitReached`,
   `UnsupportedRewardAssetDecimals`;
@@ -511,6 +518,11 @@ storage-layout test pins both slots and field offsets.
   64-asset cap a keeper sizes batches from the per-Operator cost (about 1.5M to register, 1.0M to forfeit within a
   batch); the worst single-Operator call, registering over a stale registration, is 1.8M. No transfer path is affected.
 - **Asset Manager lookup on a non-AccessControl authority.** `hasRole` is wrapped in try/catch and fails closed.
+- **A facet outside the release build at Finalization.** Before Finalization the Authority can install any facet, and
+  facet code can write the Diamond's storage directly, so the latch cannot stop such a facet from changing routing
+  afterwards. The deployment tooling checks the live facets, selectors and code against the release build before
+  `finalize()` executes (Req 19.7), within the timelock's 24-hour window. The loupe cannot show routing that an
+  initializer wrote straight into storage, so every cut since deployment, including its initializer, is reviewed too.
 
 ## Testing Strategy
 
@@ -519,7 +531,7 @@ New tests go in `test/diamond/`. V1 tests stay as they are.
 | File | Covers |
 |---|---|
 | `Fixture.sol`, `mocks/` | Mock collection, registry (with `activeConsumer`) and transfer source (settable nonce, revert, malformed return). Tokens: standard, fee-on-transfer, rebasing, reentrant, false-returning, 19 decimals. |
-| `DiamondLifecycle.t.sol` | Constructor cut, loupe, ERC-165, authority cut-only, self-facet and loupe-removal rejection, finalize latch, renounce gating, authority handover. (1, 2) |
+| `DiamondLifecycle.t.sol` | Constructor cut, loupe, ERC-165, authority cut-only, self-facet rejection, loupe, `diamondCut` and `finalize` removal rejection, finalize latch including a facet calling the cut library, renounce gating, authority handover. (1, 2) |
 | `Initialization.t.sol` | Each Req 3 revert, re-init through a later cut. (3) |
 | `RewardAssets.t.sol` | Cap of 64 with slot reuse, decimals, enable/disable, deregistration expiry, surplus recovery, proposer path, fail-closed. (4, 12) |
 | `Deposits.t.sol` | Exact transfer, zero weight, `uint96` cap, index remainder carry, Held Forfeiture merge, deposit locality, surplus seen by a token callback. (5, 8.3, 8.6) |
@@ -534,7 +546,7 @@ New tests go in `test/diamond/`. V1 tests stay as they are.
 | `invariant/RouterInvariant.t.sol` | A handler drives register, transfer, round trip, activation, deposit, sync, claim, deregister and recover. Asserts Properties 1–4, 7, 11–13 and 16. |
 | `fork/RouterDiamondFork.t.sol` | Env-gated chain 4663 fork with the Statics transfer-tracking upgrade applied: real collection, registry, vault buy/redeem and `recoverToVault`. (7, 8, 18, 19.5) |
 | `Deployment.t.sol` + `scripts/check-metadata.sh` | The deploy script's selector set matches the facets and it refuses a router without live tracking. Every release artifact carries the CBOR/IPFS trailer. (19) |
-| `test/test_diamond_manifest.py` | The finalizer's constructor encoding matches the ABI; it rejects a mismatched creation input, initializer, dependency, facet record or runtime code, a missing metadata hash and unavailable tracking. (19.6) |
+| `test/test_diamond_manifest.py` | The finalizer's constructor encoding matches the ABI; it rejects a mismatched creation input, initializer, dependency, facet record or runtime code, a missing metadata hash and unavailable tracking. The pre-finalize check accepts the release build, including a reviewed facet copy, and rejects an extra, missing, duplicated or altered facet, a dropped or misrouted selector, a different Diamond, a finalized router, changed dependencies and unavailable tracking. (19.6, 19.7) |
 
 Formal verification:
 

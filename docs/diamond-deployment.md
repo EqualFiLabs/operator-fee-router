@@ -98,7 +98,33 @@ fully verified.
 
 - the release has run in production long enough to trust it, with no pending fix;
 - the Statics consumer arrangement is settled, because dependency addresses cannot change afterwards;
-- formal and invariant results for the deployed commit are recorded.
+- formal and invariant results for the deployed commit are recorded;
+- the live Diamond is exactly the release build, as checked below.
+
+The latch freezes whatever facets are installed when it is set, and facet code can write the Diamond's storage
+directly. Check the live Diamond from the checkout of the release being finalized, after `forge build`:
+
+```bash
+python3 -I script/finalize-diamond-deployment.py --before-finalize
+```
+
+The check writes nothing. It reads `deployments/4663/operator-fee-router-diamond.json` (or the path given), runs the
+metadata check on the release artifacts and requires:
+
+- the Diamond's code hash to match the manifest, and the router to be unfinalized;
+- every installed facet's runtime code to equal a distinct release facet, and every release facet to be installed;
+- the loupe to route exactly each facet's release selectors to that facet;
+- the dependencies to match the manifest, and transfer tracking to be available.
+
+Facets are matched by code, not address, so a reviewed upgrade before finalization passes when the checkout is that
+upgrade's release. Then:
+
+1. Run the check before scheduling `finalize()`.
+2. Review every `DiamondCut` event since deployment, including each initializer. The loupe cannot show routing that
+   an initializer wrote straight into storage.
+3. Confirm that the timelock holds no other pending operation that targets the Diamond, so nothing can execute
+   between the check and `finalize()`.
+4. Run the check again immediately before executing `finalize()`. Do not execute it if either check fails.
 
 After finalization the timelock keeps asset management, surplus recovery, the maturity delay and authority handover.
 

@@ -234,6 +234,23 @@ Each top-level group is one or two commits.
 - [x] 14. Final checkpoint: all tests, invariants, sizes, formatting and the metadata check pass, and formal results
   are summarized.
 
+- [x] 15. Finalization safeguards
+  - [x] 15.1 Reject removal of `diamondCut` and `finalize`, alongside the loupe, with `SelectorRequired`.
+    - Details: modified `LibDiamond.sol`, `IRouterErrors.sol`; tests in `DiamondLifecycle.t.sol`.
+    - _Requirements: 1.7_
+  - [x] 15.2 Check the latch in `LibDiamond.diamondCut` so a facet calling the library cannot cut after finalization.
+    - Details: modified `LibDiamond.sol`, `DiamondCutFacet.sol`; a library-calling test facet in `DiamondLifecycle.t.sol`.
+    - _Requirements: 2.8_
+  - [x] 15.3 Add the read-only `--before-finalize` check to the finalizer and the runbook's finalize step.
+    - Details: modified `script/finalize-diamond-deployment.py`, `test/test_diamond_manifest.py`,
+      `docs/diamond-deployment.md`.
+    - _Requirements: 2.9, 19.7_
+  - [x] 15.4 Extend the Halmos removal property to `diamondCut` and `finalize`, and prove that a library-calling facet
+    cannot cut after finalization.
+    - _Requirements: 1.7, 2.8_
+
+- [ ] 16. Checkpoint: all tests, formal runs and CI pass on the safeguards, and formal results are summarized.
+
 ## External Changes (tracked outside this repository)
 
 - Statics: remove the router transfer callback and binding; keep transfer-state views and monotonic nonces.

@@ -25,8 +25,18 @@ timelock can register reward assets and toggle deposits directly, as in V1. The 
 ever moves to an account that does not implement AccessControl.
 
 Until finalization the authority can upgrade facets through `diamondCut`. `finalize()` sets a permanent latch: every
-later cut reverts and nothing else changes. After finalization the authority keeps asset management, surplus recovery,
-the maturity-delay setting and authority handover. It can renounce authority only after finalization.
+later cut reverts and nothing else changes. The latch is checked in the shared cut library, so it also stops any other
+facet that calls that library. After finalization the authority keeps asset management, surplus recovery, the
+maturity-delay setting and authority handover. It can renounce authority only after finalization.
+
+Cuts can replace the loupe, `supportsInterface`, `diamondCut` and `finalize` but never remove them. Removing
+`diamondCut` would stop upgrades while `finalized()` still reported false, and removing `finalize` would make
+finalization, and with it renouncing authority, impossible.
+
+The latch freezes whatever facets are installed when `finalize()` runs. Facet code can write the Diamond's storage
+directly, so a facet installed before finalization could still change routing afterwards without going through the
+library. Finalization therefore only freezes audited code if the installed facets are exactly the release build. The
+deployment runbook checks this before `finalize()` executes.
 
 Dependency addresses are fixed at initialization. If Statics ever replaces the Diamond that serves as the registry's
 consumer, only a cut before finalization can repoint the router; after finalization, new registrations would stay
