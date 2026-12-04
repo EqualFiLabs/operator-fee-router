@@ -18,6 +18,7 @@ contract MockFeeReceiver {
     address public pendingDistributor;
     mapping(address distributor => mapping(address asset => uint256 amount)) public distributorClaimable;
     mapping(address asset => uint256 amount) private _unharvested;
+    uint256 public harvestCount;
 
     constructor(address statics_, address numeraire_) {
         statics = statics_;
@@ -46,6 +47,7 @@ contract MockFeeReceiver {
 
     function harvest() external returns (uint256 staticsAmount, uint256 numeraireAmount) {
         require(activeDistributor != address(0), "inactive");
+        ++harvestCount;
         return _harvest(activeDistributor);
     }
 

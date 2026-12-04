@@ -171,6 +171,46 @@ contract GenesisRolesTest is RouterFixture {
         assertEq(router.pendingOperatorRewards(2, address(staticsToken)), 200 ether);
     }
 
+    /// @dev Each harvest costs about 1.7M gas on the live pool, so a batch must not harvest once per upgrade.
+    function test_BatchUpgradesHarvestOnce() public {
+        _acceptDistributor();
+        _registerFeeAssets();
+        _giveAndRegister(1, alice);
+        _giveAndRegister(2, bob);
+        _giveAndRegister(3, carol);
+        _accrueFees(1_000 ether, 0);
+        registry.activate(1, 5);
+        registry.activate(2, 5);
+        uint256[] memory ids = new uint256[](3);
+        (ids[0], ids[1], ids[2]) = (1, 2, 3);
+        uint256 before = feeReceiver.harvestCount();
+        router.syncOperators(ids);
+        assertEq(feeReceiver.harvestCount() - before, 1);
+        // Collected once, before either upgrade: every Operator shared the fees at its old Weight.
+        assertEq(router.pendingOperatorRewards(1, address(staticsToken)), 133_333_333_333_333_333_333);
+        assertEq(router.pendingOperatorRewards(3, address(staticsToken)), 133_333_333_333_333_333_333);
+
+        _accrueFees(1_000 ether, 0);
+        registry.activate(3, 5);
+        address[] memory assets = new address[](1);
+        assets[0] = address(staticsToken);
+        uint256[] memory carols = new uint256[](1);
+        carols[0] = 3;
+        before = feeReceiver.harvestCount();
+        vm.prank(carol);
+        router.claimOperatorRewardsBatch(carols, assets, carol);
+        assertEq(feeReceiver.harvestCount() - before, 1);
+    }
+
+    function test_SyncWithoutUpgradeDoesNotHarvest() public {
+        _acceptDistributor();
+        _registerFeeAssets();
+        _giveAndRegister(1, alice);
+        uint256 before = feeReceiver.harvestCount();
+        router.syncOperator(1);
+        assertEq(feeReceiver.harvestCount(), before);
+    }
+
     function test_FailingFeeSourceDoesNotBlockRegistration() public {
         _acceptDistributor();
         _registerFeeAssets();
