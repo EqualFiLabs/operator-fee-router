@@ -249,7 +249,7 @@ Each top-level group is one or two commits.
     cannot cut after finalization.
     - _Requirements: 1.7, 2.8_
 
-- [ ] 16. Checkpoint: all tests, formal runs and CI pass on the safeguards, and formal results are summarized.
+- [x] 16. Checkpoint: all tests, formal runs and CI pass on the safeguards, and formal results are summarized.
 
 ## External Changes (tracked outside this repository)
 
