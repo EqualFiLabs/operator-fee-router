@@ -307,7 +307,7 @@ Each top-level group is one or two commits.
     run before every cut executes. Built with the adversarial fork suite.
     - _Requirements: 19.8_
 
-- [ ] 19. Checkpoint: all tests, formal runs and CI pass on the Genesis roles, and formal results are summarized.
+- [x] 19. Checkpoint: all tests, formal runs and CI pass on the Genesis roles, and formal results are summarized.
 
 ## External Changes (tracked outside this repository)
 
