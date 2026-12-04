@@ -204,6 +204,7 @@ contract DeployOperatorFeeRouterDiamond is Script {
         vm.serializeAddress(root, "operatorVault", dependencies.operatorVault);
         vm.serializeAddress(root, "feeReceiver", dependencies.feeReceiver);
         vm.serializeAddress(root, "treasury", dependencies.treasury);
+        vm.serializeUint(root, "genesisRewardShareBps", dependencies.genesisRewardShareBps);
         string memory json = vm.serializeString(root, "facets", facetsJson);
         vm.writeJson(
             json, string.concat(vm.projectRoot(), "/deployments/4663/operator-fee-router-diamond.candidate.json")

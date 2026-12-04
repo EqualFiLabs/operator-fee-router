@@ -11,7 +11,7 @@ if [[ "$#" -eq 0 ]]; then
   OUT="$("${FORGE_BIN:-forge}" config --json | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["out"])')"
   set --
   for name in OperatorFeeRouterDiamond OperatorFeeRouterInit DiamondCutFacet DiamondLoupeFacet GovernanceFacet \
-    RewardAssetFacet RewardDepositFacet OperatorFacet RouterViewFacet; do
+    RewardAssetFacet RewardDepositFacet OperatorFacet RouterViewFacet GenesisFacet; do
     set -- "$@" "$OUT/$name.sol/$name.json"
   done
 fi

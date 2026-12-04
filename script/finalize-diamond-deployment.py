@@ -14,8 +14,10 @@ artifacts from forge's configured output directory and requires:
 
 `--before-finalize` writes nothing. Run it before `finalize()` executes: it requires every installed facet's runtime
 code to equal a distinct release facet, every release facet to be installed, the loupe to route exactly each facet's
-release selectors to it, and the dependencies and transfer tracking to match the final manifest. Facets are matched by
-code, not address, so a reviewed pre-finalization upgrade passes when the checkout is that upgrade's release.
+release selectors to it, the fixed dependencies to match the final manifest, and the router to hold both Genesis roles
+(activation-registry consumer and fee-receiver distributor). Facets are matched by code, not address, so a reviewed
+pre-finalization upgrade passes when the checkout is that upgrade's release. The treasury and reward share are
+governance settings, so they are checked only when the final manifest is written.
 
 Load ROBINHOOD_MAINNET from the private RPC configuration first. RPC failures are reported without endpoint details,
 and a failed check leaves any previous final manifest untouched.
@@ -38,8 +40,13 @@ FACETS = (
     "RewardDepositFacet",
     "OperatorFacet",
     "RouterViewFacet",
+    "GenesisFacet",
 )
-DEPENDENCIES = ("operatorCollection", "activationRegistry", "operatorVault", "staticsDiamond")
+# Fixed at initialization: no function changes them.
+DEPENDENCIES = ("operatorCollection", "activationRegistry", "operatorVault", "feeReceiver")
+# Initial governance settings: candidate key and the view that reports it.
+SETTINGS = (("treasury", "genesisTreasury()(address)"), ("genesisRewardShareBps", "genesisRewardShareBps()(uint16)"))
+BPS = 10_000
 ZERO_ADDRESS = "0x" + "00" * 20
 EMPTY_CODEHASHES = {"0x" + "00" * 32, "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"}
 MATURITY_DELAY = "21600"
@@ -53,7 +60,7 @@ BEFORE_FINALIZE = "--before-finalize"
 METADATA_CHECK = ROOT / "scripts/check-metadata.sh"
 DIAMOND_ARTIFACT = "OperatorFeeRouterDiamond"
 INIT_ARTIFACT = "OperatorFeeRouterInit"
-INITIALIZE_SIGNATURE = "initialize((address,address,address,address))"
+INITIALIZE_SIGNATURE = "initialize((address,address,address,uint16))"
 FACET_CUT_ADD = 0
 
 
@@ -120,7 +127,7 @@ def same(actual, expected, label):
 
 
 def release_artifacts():
-    """Load the nine release artifacts from forge's configured output directory and check their metadata hashes."""
+    """Load the ten release artifacts from forge's configured output directory and check their metadata hashes."""
     try:
         result = subprocess.run(
             [os.environ.get("FORGE_BIN", "forge"), "config", "--json"],
@@ -207,7 +214,14 @@ def expected_creation_input(candidate, artifacts):
     initialize = artifacts[INIT_ARTIFACT]["methods"].get(INITIALIZE_SIGNATURE)
     if not isinstance(initialize, str) or not re.fullmatch(r"[0-9a-fA-F]{8}", initialize):
         raise Failure("Initializer artifact lacks initialize")
-    init_calldata = bytes.fromhex(initialize) + b"".join(address_word(candidate[key]) for key in DEPENDENCIES)
+    # InitParams(operatorCollection, feeReceiver, treasury, genesisRewardShareBps); the rest is read from those.
+    init_calldata = (
+        bytes.fromhex(initialize)
+        + address_word(candidate["operatorCollection"])
+        + address_word(candidate["feeReceiver"])
+        + address_word(candidate["treasury"])
+        + word(candidate["genesisRewardShareBps"])
+    )
     cuts = [(candidate["facets"][name]["address"], FACET_CUT_ADD, candidate["facets"][name]["selectors"])
             for name in FACETS]
     arguments = encode_constructor(candidate["authority"], cuts, candidate["init"], init_calldata)
@@ -224,7 +238,9 @@ def validate_candidate(candidate):
     facets = candidate.get("facets")
     valid = (
         candidate.get("chainId") == int(CHAIN_ID)
-        and all(address(candidate.get(key)) for key in ("diamond", "init", "authority", *DEPENDENCIES))
+        and all(address(candidate.get(key)) for key in ("diamond", "init", "authority", "treasury", *DEPENDENCIES))
+        and type(candidate.get("genesisRewardShareBps")) is int
+        and 0 <= candidate["genesisRewardShareBps"] <= BPS
         and codehash(candidate.get("diamondCodehash"))
         and codehash(candidate.get("initCodehash"))
         and isinstance(facets, dict)
@@ -300,8 +316,10 @@ def verify(candidate, transaction, artifacts):
     same(call(diamond, "maturityDelay()(uint64)"), MATURITY_DELAY, "maturity delay")
     for key in DEPENDENCIES:
         same(call(diamond, f"{key}()(address)"), candidate[key], key)
-    # A router that cannot take registrations never gets weight, so every deposit would revert.
-    same(call(diamond, "transferTrackingAvailable()(bool)"), "true", "transfer tracking availability")
+    for key, view in SETTINGS:
+        same(call(diamond, view), candidate[key], key)
+    # The Genesis roles move to the router only after this record exists and every contract is verified, so they are
+    # checked before finalization instead.
     return {
         "transactionHash": transaction,
         "blockNumber": receipt["blockNumber"],
@@ -340,8 +358,9 @@ def verify_before_finalize(manifest, artifacts):
 
     for key in DEPENDENCIES:
         same(call(diamond, f"{key}()(address)"), manifest[key], key)
-    # Dependencies cannot change after finalization, so tracking must already work through them.
-    same(call(diamond, "transferTrackingAvailable()(bool)"), "true", "transfer tracking availability")
+    # Freeze only code that is already serving the live Genesis system.
+    same(call(diamond, "transferTrackingAvailable()(bool)"), "true", "Genesis consumer role")
+    same(call(diamond, "genesisRecoveryReady()(bool)"), "true", "Genesis distributor role")
 
 
 def check_before_finalize(manifest_path):

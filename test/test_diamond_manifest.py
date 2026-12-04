@@ -16,7 +16,7 @@ TX = "0x" + "44" * 32
 DIAMOND = "0x" + "d1" * 20
 ALTERNATE_INIT = "0x" + "e9" * 20
 FACETS = ["DiamondCutFacet", "DiamondLoupeFacet", "GovernanceFacet", "RewardAssetFacet", "RewardDepositFacet",
-          "OperatorFacet", "RouterViewFacet"]
+          "OperatorFacet", "RouterViewFacet", "GenesisFacet"]
 INITIALIZE = "a1b2c3d4"
 
 
@@ -49,7 +49,9 @@ CANDIDATE = {
     "operatorCollection": addr(0xc0),
     "activationRegistry": addr(0xc1),
     "operatorVault": addr(0xc2),
-    "staticsDiamond": addr(0xc3),
+    "feeReceiver": addr(0xc3),
+    "treasury": addr(0xc4),
+    "genesisRewardShareBps": 4000,
     "facets": {name: {"address": addr(0x10 + i), "codehash": code(0x10 + i),
                       "selectors": [f"0x{i:02x}00000{j}" for j in range(2)]} for i, name in enumerate(FACETS)},
 }
@@ -75,7 +77,7 @@ def artifact(seed, methods, metadata=True):
 
 ARTIFACTS = {
     "OperatorFeeRouterDiamond": artifact(0x01, {}),
-    "OperatorFeeRouterInit": artifact(0x02, {"initialize((address,address,address,address))": INITIALIZE}),
+    "OperatorFeeRouterInit": artifact(0x02, {"initialize((address,address,address,uint16))": INITIALIZE}),
 }
 ARTIFACTS.update({
     name: artifact(0x10 + i, {f"f{i}_{j}()": s[2:] for j, s in enumerate(CANDIDATE["facets"][name]["selectors"])})
@@ -161,8 +163,16 @@ elif a[0] == "call":
     elif signature == "pendingAuthority()(address)": print("0x" + "00" * 20)
     elif signature == "finalized()(bool)": print("true" if mode == "finalized" else "false")
     elif signature == "maturityDelay()(uint64)": print("21600 [2.16e4]")
-    elif signature == "staticsDiamond()(address)": print("0x" + "cc" * 20 if mode == "wrong-statics" else candidate["staticsDiamond"])
-    elif signature == "transferTrackingAvailable()(bool)": print("false" if mode == "tracking-unavailable" else "true")
+    elif signature == "feeReceiver()(address)":
+        print("0x" + "cc" * 20 if mode == "wrong-fee-receiver" else candidate["feeReceiver"])
+    elif signature == "genesisTreasury()(address)":
+        print("0x" + "cd" * 20 if mode == "governance-changed" else candidate["treasury"])
+    elif signature == "genesisRewardShareBps()(uint16)":
+        print("5000 [5e3]" if mode == "governance-changed" else f"{candidate['genesisRewardShareBps']} [4e3]")
+    elif signature == "transferTrackingAvailable()(bool)":
+        print("false" if mode in ("before-handoff", "consumer-moved") else "true")
+    elif signature == "genesisRecoveryReady()(bool)":
+        print("false" if mode in ("before-handoff", "distributor-moved") else "true")
     else: print(candidate[signature.split("(")[0]])
 else:
     sys.exit(2)
@@ -265,8 +275,8 @@ class DiamondManifestTest(unittest.TestCase):
     def test_failed_checks_preserve_existing_manifest(self):
         original = '{"previous": "confirmed deployment"}'
         for scenario in ("rpc-error", "wrong-chain", "reverted", "pending", "wrong-address", "wrong-code",
-                         "extra-facet", "wrong-selectors", "wrong-authority", "finalized", "wrong-statics",
-                         "tracking-unavailable", "call-tx", "wrong-input", "wrong-runtime"):
+                         "extra-facet", "wrong-selectors", "wrong-authority", "finalized", "wrong-fee-receiver",
+                         "governance-changed", "call-tx", "wrong-input", "wrong-runtime"):
             with self.subTest(scenario=scenario):
                 self.destination.write_text(original)
                 result = self.run_command(scenario)
@@ -284,7 +294,11 @@ class DiamondManifestTest(unittest.TestCase):
         broken = [
             {"chainId": 4663},
             dict(CANDIDATE, chainId=1),
-            dict(CANDIDATE, staticsDiamond="0x" + "00" * 20),
+            dict(CANDIDATE, feeReceiver="0x" + "00" * 20),
+            dict(CANDIDATE, treasury="0x" + "00" * 20),
+            dict(CANDIDATE, genesisRewardShareBps=10_001),
+            dict(CANDIDATE, genesisRewardShareBps=True),
+            {k: v for k, v in CANDIDATE.items() if k != "genesisRewardShareBps"},
             dict(CANDIDATE, diamondCodehash="0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"),
             dict(CANDIDATE, facets={k: v for k, v in CANDIDATE["facets"].items() if k != "OperatorFacet"}),
         ]
@@ -298,19 +312,27 @@ class DiamondManifestTest(unittest.TestCase):
         self.write_candidate(dict(CANDIDATE, init=ALTERNATE_INIT))
         self.assert_rejected(self.run_command(), "Diamond creation input differs")
 
-    def test_dependencies_must_be_the_ones_the_diamond_was_initialized_with(self):
-        self.write_candidate(dict(CANDIDATE, staticsDiamond=addr(0xc4)))
-        chain = dict(CANDIDATE, staticsDiamond=addr(0xc4))
-        # The chain reports the candidate's Statics address, but the mined input initialized another one.
-        result = subprocess.run(
-            ["python3", "-I", str(FINALIZER), TX, str(self.candidate)],
-            env={**os.environ, "CAST_BIN": str(self.directory / "cast"), "FORGE_BIN": str(self.directory / "forge"),
-                 "FAKE_OUT": str(self.out), "ROBINHOOD_MAINNET": "unused-test-endpoint",
-                 "CANDIDATE": json.dumps(chain), "ARTIFACTS": json.dumps(ARTIFACTS), "ALTERNATE_INIT": ALTERNATE_INIT,
-                 "CREATION_INPUT": self.creation_input(CANDIDATE)},
-            capture_output=True, text=True,
-        )
-        self.assert_rejected(result, "Diamond creation input differs")
+    def test_initialization_values_must_be_the_ones_the_diamond_was_initialized_with(self):
+        for key, value in (("feeReceiver", addr(0xc5)), ("treasury", addr(0xc6)), ("genesisRewardShareBps", 5000)):
+            with self.subTest(key=key):
+                chain = dict(CANDIDATE, **{key: value})
+                self.write_candidate(chain)
+                # The chain reports the candidate's value, but the mined input initialized another one.
+                result = subprocess.run(
+                    ["python3", "-I", str(FINALIZER), TX, str(self.candidate)],
+                    env={**os.environ, "CAST_BIN": str(self.directory / "cast"),
+                         "FORGE_BIN": str(self.directory / "forge"), "FAKE_OUT": str(self.out),
+                         "ROBINHOOD_MAINNET": "unused-test-endpoint", "CANDIDATE": json.dumps(chain),
+                         "ARTIFACTS": json.dumps(ARTIFACTS), "ALTERNATE_INIT": ALTERNATE_INIT,
+                         "CREATION_INPUT": self.creation_input(CANDIDATE)},
+                    capture_output=True, text=True,
+                )
+                self.assert_rejected(result, "Diamond creation input differs")
+
+    def test_final_manifest_precedes_the_genesis_handoff(self):
+        result = self.run_command("before-handoff")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.destination.exists())
 
     def test_facet_records_must_match_their_release_artifacts(self):
         swapped = copy.deepcopy(CANDIDATE)
@@ -325,7 +347,8 @@ class DiamondManifestTest(unittest.TestCase):
 
     def test_before_finalize_accepts_the_release_build(self):
         # "upgraded": a reviewed cut moved OperatorFacet's selectors to a new copy of the same release code.
-        for scenario in ("success", "upgraded"):
+        # "governance-changed": the treasury and reward share are settings, not part of the release.
+        for scenario in ("success", "upgraded", "governance-changed"):
             with self.subTest(scenario=scenario):
                 original = self.write_final_manifest()
                 result = self.run_before_finalize(scenario)
@@ -342,8 +365,10 @@ class DiamondManifestTest(unittest.TestCase):
             "dropped-selector": "OperatorFacet routes selectors other than its release artifact's",
             "misrouted": "OperatorFacet routing of",
             "wrong-diamond-code": "Diamond runtime code hash mismatch",
-            "wrong-statics": "staticsDiamond mismatch",
-            "tracking-unavailable": "transfer tracking availability mismatch",
+            "wrong-fee-receiver": "feeReceiver mismatch",
+            "before-handoff": "Genesis consumer role mismatch",
+            "consumer-moved": "Genesis consumer role mismatch",
+            "distributor-moved": "Genesis distributor role mismatch",
             "wrong-chain": "chain ID mismatch",
             "rpc-error": "RPC command failed",
         }
