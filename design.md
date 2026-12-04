@@ -48,7 +48,9 @@ The deployed Genesis contracts need no change: their owner proposes the router f
    registration today (Req 6.10, 9.4, 20.3).
 8. **Genesis value enters through the deposit path.** Indexed Genesis Fees and Credit Recoveries go through
    `LibRewards.credit`, which applies the deposit's liability cap and then `LibRewards.distribute`. They inherit the
-   Held Forfeiture at zero Weight and the conservation rule (Req 11, 20.5, 20.6, 21.4).
+   Held Forfeiture at zero Weight and the conservation rule. Like deposits, they skip an asset whose deposits are
+   disabled: a claim-only asset takes no new value, which its deregistration would only expire (Req 11, 20.5, 20.6,
+   21.4).
 9. **Role acceptance is open to anyone.** The Activation Registry and Fee Receiver let only their owner propose a
    consumer or distributor, and only the proposed contract accept. The router's accept functions therefore need no
    access control of their own (Req 18.5, 20.1).
@@ -334,7 +336,7 @@ function genesisTransferTrackingStartedAt() external view returns (uint64);
 // Fee Receiver distributor
 function acceptGenesisDistributorRole() external;                 // anyone; fee receiver enforces the proposal; no lock
 function harvestGenesisFees() external returns (uint256 staticsAmount, uint256 numeraireAmount); // anyone
-function setGenesisRewardShareBps(uint16 shareBps) external;      // authority; ≤ 10_000
+function setGenesisRewardShareBps(uint16 shareBps) external;      // authority; ≤ 10_000; collects first
 function setGenesisTreasury(address treasury) external;           // authority; != 0, != this
 function genesisRewardShareBps() external view returns (uint16);
 function genesisTreasury() external view returns (address);
@@ -342,17 +344,19 @@ function genesisTreasury() external view returns (address);
 // Recovery distributor, as the Operator Vault and Fee Receiver call it
 function checkpointGenesisRecovery(uint256 id, address expectedOwner) external view;  // vault only; no state
 function accrueGenesisRecovery(uint256 amount) external;          // vault only
-function acceptPendingGenesisRecovery(uint256 amount) external;   // fee receiver's active distributor, not this
+function acceptPendingGenesisRecovery(uint256 amount) external;   // active distributor, while this router is pending
 function migratePendingGenesisRecovery(address successor) external returns (uint256 amount); // fee receiver only
 function genesisRecoveryVault() external view returns (address);
 function genesisRecoveryAsset() external view returns (address);  // STATICS
 function genesisRecoveryReady() external view returns (bool);     // router is the active distributor
-function pendingGenesisRecovery() external view returns (uint256); // STATICS Held Forfeiture
+function pendingGenesisRecovery() external view returns (uint256); // what a handoff would migrate
 ```
 
 `acceptGenesisDistributorRole` takes no reentrancy lock because the Fee Receiver migrates the outgoing distributor's
-pending recovery into `acceptPendingGenesisRecovery` during the same call. `onGenesisTransition` takes no lock so that a
-vault recovery, which calls the router before and after transferring the Operator, never fails.
+pending recovery into `acceptPendingGenesisRecovery` during the same call. That call is accepted only from the Fee
+Receiver's active distributor while this router is its pending distributor, which holds only inside the handoff: the
+Fee Receiver clears the pending distributor after the migration. `onGenesisTransition` takes no lock so that an Operator
+transfer made while a router call is open never fails.
 
 ### `RouterViewFacet` (Req 3, 7.5, 14.3, 16)
 
@@ -383,7 +387,8 @@ function initialize(InitParams calldata p) external; // delegatecalled once; rev
 
 The initializer:
 
-- requires a nonzero Treasury and an Operator Share of at most 10,000 basis points;
+- requires a Treasury other than the zero address and the Diamond, and an Operator Share of at most 10,000 basis
+  points;
 - stores the collection and Fee Receiver, and reads `activationRegistry()` and `vault()` from the collection and
   `statics()` and `numeraire()` from the Fee Receiver;
 - stores the Treasury and Operator Share;
@@ -482,7 +487,7 @@ collect():
   for asset in (STATICS, numeraire):
     amount = feeReceiver.distributorClaimable(router, asset); if amount == 0: continue
     require claimDistributorFees(asset, router) reports and delivers exactly amount
-    operator = registered(asset) && totalWeight != 0 ? amount * share / 10_000 : 0
+    operator = registered(asset) && depositsEnabled(asset) && totalWeight != 0 ? amount * share / 10_000 : 0
     if operator != 0: credit(asset, operator)
     if amount - operator != 0: pushExact(asset, treasury, amount - operator)
 ```
@@ -492,10 +497,15 @@ collect():
 ```text
 accrueGenesisRecovery(amount):        // vault only; the vault has already sent the STATICS
   require amount != 0 && balance(STATICS) - liability(STATICS) ≥ amount
-  if registered(STATICS): credit(STATICS, amount)    // held while Total Weight is zero
+  if registered(STATICS) && depositsEnabled(STATICS): credit(STATICS, amount)   // held while Total Weight is zero
   else: pushExact(STATICS, treasury, amount)
 
+acceptPendingGenesisRecovery(amount):  // the outgoing distributor, inside the Fee Receiver's handoff to this router
+  require msg.sender == feeReceiver.activeDistributor() && feeReceiver.pendingDistributor() == router
+  book it as accrueGenesisRecovery does
+
 migratePendingGenesisRecovery(successor):    // fee receiver only
+  if totalWeight != 0: release held(STATICS) into the index; return 0   // it belongs to registered Operators
   amount = held(STATICS); if amount == 0: return 0
   held = 0; liability -= amount; totalClaimed += amount
   pushExact(STATICS, successor, amount); successor.acceptPendingGenesisRecovery(amount)
@@ -631,13 +641,13 @@ storage-layout test pins both slots and field offsets.
 | 13 | Weight monotonicity | A registration's Weight never decreases while it exists. | 9.3 |
 | 14 | Deposit locality | `addRewards` writes only the asset's book. | 5.7 |
 | 15 | Degraded liveness | When the router does not hold the Consumer Role, claims by valid registrations succeed and registrations revert. | 14.1, 14.2 |
-| 16 | Zero-weight hold | When `totalWeight == 0`, forfeitures and recoveries add to the Held Forfeiture and the index does not move. The next distribution with nonzero weight drains the whole Held Forfeiture. | 8.3, 8.6, 21.4 |
+| 16 | Zero-weight hold | When `totalWeight == 0`, forfeitures and recoveries add to the Held Forfeiture and the index does not move. The next distribution with nonzero weight, or a distributor handoff while weight is nonzero, drains the whole Held Forfeiture. | 8.3, 8.6, 21.4, 21.6 |
 | 17 | Batch isolation | Forfeitures triggered by a batch registration accrue only to Registrations that existed before the batch. | 6.9 |
 | 18 | Inspectable Diamond | No cut routes a selector to the Diamond itself, and no cut removes a loupe or ERC-165 selector, `diamondCut` or `finalize`. | 1.6, 1.7 |
 | 19 | Transfer record | `onGenesisTransition` succeeds only for the registry, increments the nonce exactly when the owners differ, never decreases it, and writes nothing else. | 18.1–18.4 |
 | 20 | Exact fee split | A collection indexes at most the Operator Share of what it claims and sends exactly the rest to the Treasury; the router keeps nothing unaccounted. | 20.4, 20.5 |
 | 21 | Fees before Weight | No Registration created or upgraded in a call shares in fees attributed to the router before that call. | 6.10, 9.4 |
-| 22 | Recovery backing | A recovery is credited only when the router already holds it above liability; migration removes from liability exactly what it transfers. | 21.3, 21.6 |
+| 22 | Recovery backing | A recovery is credited only when the router already holds it above liability, and pending recovery only inside a handoff to the router; migration removes from liability exactly what it transfers. | 21.3, 21.5, 21.6 |
 
 ## Error Handling
 
@@ -680,8 +690,14 @@ storage-layout test pins both slots and field offsets.
 - **Total Weight is zero.** Deposits revert (Req 5.3). Bonanza's and Rooms' readiness checks both require nonzero
   weight, so new rounds can't open until someone registers. Genesis Fees go to the Treasury in full, including for the
   6 hours after the Genesis Handoff in which no Operator is mature yet. Credit Recoveries and pending recovery migrated
-  in at the handoff are held, and go to the Registrations that exist at the next STATICS distribution. **Launch rule:**
-  register at least one matured Operator before pointing either game at the router.
+  in at the handoff are held, and go to the Registrations that exist at the next STATICS distribution. Registration
+  itself does not release them. A distributor handoff away from the router migrates them to the successor only while
+  no weight is registered; otherwise it releases them to the registered Operators. **Launch rule:** register at least
+  one matured Operator before pointing either game at the router.
+- **A starved harvest.** `collect()` wraps the harvest in try/catch, so a caller could try to run it out of gas while
+  the rest of the call completes, letting new Weight join before waiting fees are attributed. The harvest receives 63/64
+  of the remaining gas, so that needs a harvest costing more than about 63 times the rest of the call; at about 1.7M
+  gas on the live pool it is not possible.
 - **A Genesis book at the liability cap.** Indexing fees into an asset whose liability is at the `uint96` cap reverts,
   and so would registrations and upgrades, which collect first. STATICS's supply is 10^27 units and WETH's far lower,
   both well below the cap of about 7.9 × 10^28.
@@ -735,13 +751,13 @@ New tests go in `test/diamond/`. V1 tests stay as they are.
 | `Validity.t.sol` | Sale, round trip (nonce), `recoverToVault`, tier upgrade, multiplier drop, keeper batch sync. (7, 8, 9) |
 | `Claims.t.sol` | Single and batch claims, stale returns zero, receiver rules, `NoRewards`, aggregated transfers. (10) |
 | `DegradedTracking.t.sol` | Consumer moved away: registration stops, claims continue, round-trip detection limits, maturity restart on re-acceptance. (14) |
-| `GenesisRoles.t.sol` | Consumer and distributor handoffs, callback recording and caller check, callback during an open router call, fee split, zero weight, unregistered asset, newcomer and upgrade not sharing earlier fees, one harvest per batch, failing harvest, share and treasury configuration after finalize, recovery indexing, holding, backing and caller checks, migration in and out, defaulted borrower forfeiture. (6.10, 8.7, 9.4, 18, 20, 21) |
+| `GenesisRoles.t.sol` | Consumer and distributor handoffs, callback recording and caller check, callback during an open router call, fee split, zero weight, unregistered and claim-only assets, inexact fee claims, newcomer and upgrade not sharing earlier fees, one harvest per batch, failing harvest, share changes splitting earlier fees at the old share, share and treasury configuration after finalize, recovery indexing, holding, backing and caller checks, pending recovery only inside a handoff, migration in and out, a handoff while Operators are registered, defaulted borrower forfeiture. (6.10, 8.7, 9.4, 18, 20, 21) |
 | `Compatibility.t.sol` | Bonanza and Rooms `IOperatorFeeRouter` calls against the Diamond, including the zero-weight readiness gate. (15) |
 | `Safety.t.sol` | Cross-facet reentrancy through a token hook, CEI ordering, inexact in and out. (17) |
-| `StorageLayout.t.sol` | ERC-7201 slot constants and field offsets. (1.2) |
+| `StorageLayout.t.sol` | ERC-7201 slot constants and field offsets, including the Genesis fields and transfer records. (1.2) |
 | `Gas.t.sol` | Register, sync-forfeit, upgrade and claim at 1, 4 and 64 assets. Sets `MAX_OPERATOR_BATCH`. |
-| `invariant/RouterInvariant.t.sol` | A handler drives register, transfer, round trip, activation, deposit, Genesis fee collection, credit recovery, sync, claim, deregister and recover. Asserts Properties 1–4, 7, 11–13 and 16. |
-| `fork/RouterGenesisHandoffFork.t.sol` | Env-gated fork of chain 4663 at a pinned block. Deploys through the real script and runs the Genesis Handoff against the deployed collection, registry, vault, Fee Receiver, Launch Distributor and canonical pool: sales, round trips and returns to the vault, activation upgrades, fee splits from real swaps, a real credit default and recovery, transfer gas, and role-function caller checks. (18, 19.5, 20, 21, 22) |
+| `invariant/RouterInvariant.t.sol` | A handler drives register, transfer, round trip, activation, deposit, Genesis fee collection, credit recovery, sync, claim, deregister and recover. Asserts Properties 1–5, 11–13, 16 and 20. |
+| `fork/RouterGenesisHandoffFork.t.sol` | Env-gated fork of chain 4663 at a pinned block. Deploys through the real script and runs the Genesis Handoff against the deployed collection, registry, vault, Fee Receiver, Launch Distributor and canonical pool: sales, round trips and returns to the vault, activation upgrades, fee splits from real swaps, a real credit default and recovery, pending recovery migrating in under the live Fee Receiver's lock and out to a successor, a handoff away while an Operator is registered, transfer gas, and role-function caller checks. (18, 19.5, 20, 21, 22) |
 | `Deployment.t.sol` + `scripts/check-metadata.sh` | The deploy script's selector set matches the facets, and it records the dependencies, Treasury and share. Every release artifact carries the CBOR/IPFS trailer. (19) |
 | `test/test_diamond_manifest.py` | The finalizer's constructor and initializer encoding matches the ABI; it rejects a mismatched creation input, initializer, dependency, Treasury, share, facet record or runtime code, and a missing metadata hash, and it writes the final manifest before the Genesis Handoff. The pre-finalize check accepts the release build, including a reviewed facet copy and changed governance settings, and rejects an extra, missing, duplicated or altered facet, a dropped or misrouted selector, a different Diamond, a finalized router, changed dependencies and a missing Genesis role. (19.6, 19.7) |
 

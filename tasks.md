@@ -295,6 +295,12 @@ Each top-level group is one or two commits.
     - _Requirements: 11, 20 (Properties 1, 2, 20, 22)_
   - [ ] 17.9 Docs: README, architecture, deployment runbook (Genesis Handoff), formal results summary.
     - _Requirements: 19, 22_
+  - [ ] 17.10 Share changes, handoffs and claim-only assets
+    - Details: a share change collects first; a handoff away releases held STATICS to registered Operators instead of
+      migrating it; pending recovery is accepted only inside a handoff to the router; the initializer rejects the
+      Diamond as Treasury; a claim-only asset takes no Genesis value. Unit and fork tests for each, and the Genesis
+      storage fields pinned.
+    - _Requirements: 3.3, 20.5, 20.7, 21.4–21.7_
 
 - [ ] 18. Upgrade rehearsal
   - [ ] 18.1 A fork check that applies a proposed cut and then runs an Operator transfer, a registration and a claim,

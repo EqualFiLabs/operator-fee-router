@@ -95,7 +95,8 @@ A stale registration is settled at its stored weight, every unclaimed amount is 
 the registration is deleted. That includes a borrower whose Operator the vault recovers after a credit default.
 Forfeited value is indexed across the remaining registered weight; the forfeited Operator's checkpoint moves after that
 index increase, so neither it nor its next registration shares in its own forfeiture. When no weight remains, the value
-is held per asset and released into the index by the next deposit or by anyone calling `redistributeHeldForfeiture`.
+is held per asset and released into the index by the next deposit, pool-fee or recovery credit or forfeiture of that
+asset, or by anyone calling `redistributeHeldForfeiture`. Registration itself does not release it.
 Whoever is registered at that point receives all of it, which can be the first registrant after the weight reached
 zero, including the next owner of a forfeited Operator.
 
@@ -111,13 +112,16 @@ The fee receiver collects the canonical STATICS/WETH pool's fees and attributes 
 Anyone can call `harvestGenesisFees()`, and registrations and weight upgrades do it automatically. It asks the fee
 receiver to harvest (skipping a failed harvest), claims the router's STATICS and WETH, indexes the Operator share
 (40% at deployment, the launch distributor's setting) across registered weight and sends the rest to the treasury.
-While no Operator is registered, or for an asset that is not a registered reward asset, everything goes to the
-treasury.
+While no Operator is registered, or for an asset that is not a registered reward asset taking deposits, everything
+goes to the treasury. Changing the Operator share collects first, so fees that built up before the change keep the old
+split.
 
 When the vault takes back the Operator of a defaulted credit, it sends the router STATICS and reports it. The router
 indexes the full amount for registered Operators, holding it while no weight is registered, and sends it to the
-treasury only if STATICS is not a registered reward asset. If the distributor role later moves on, the fee receiver
-migrates the router's held STATICS to the successor.
+treasury only if STATICS is not a registered reward asset taking deposits. If the distributor role later moves on
+while no Operator is registered, the fee receiver migrates the router's held STATICS to the successor; while Operators
+are registered, the router releases it to them instead. The router accepts pending recovery only from the outgoing
+distributor during a handoff to itself.
 
 ## Accounting
 

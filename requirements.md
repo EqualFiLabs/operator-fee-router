@@ -122,8 +122,8 @@ initialization, so that the router cannot be wired to contracts that disagree wi
 2. THE Router Diamond SHALL read the Activation Registry and Operator Vault from the collection (`activationRegistry()`
    and `vault()`), and STATICS and the Numeraire from the Fee Receiver (`statics()` and `numeraire()`), and SHALL
    record them once.
-3. IF the Treasury is the zero address, or the Operator Share exceeds 10,000 basis points, THEN initialization SHALL
-   revert.
+3. IF the Treasury is the zero address or the Router Diamond, or the Operator Share exceeds 10,000 basis points, THEN
+   initialization SHALL revert.
 4. THE Router Diamond SHALL NOT expose any function that changes the recorded dependencies after initialization.
 5. IF initialization is attempted a second time, THEN THE Router Diamond SHALL revert.
 6. Initialization SHALL NOT register any Reward Asset.
@@ -415,12 +415,13 @@ so that registered Operators earn pool revenue alongside contributor deposits.
    the Distributor Role, SHALL continue if that harvest fails, and SHALL then claim its whole STATICS and Numeraire
    attribution.
 4. THE Router Diamond SHALL require each claim to report and deliver exactly the attributed amount.
-5. FOR each claimed asset, WHEN the asset is a registered Reward Asset and Total Weight is nonzero, THE Router Diamond
-   SHALL index the Operator Share of the amount, rounded down, through the Reward Index and SHALL send the rest to the
-   Treasury. Otherwise it SHALL send the whole amount to the Treasury.
+5. FOR each claimed asset, WHEN the asset is a registered Reward Asset with deposits enabled and Total Weight is
+   nonzero, THE Router Diamond SHALL index the Operator Share of the amount, rounded down, through the Reward Index and
+   SHALL send the rest to the Treasury. Otherwise it SHALL send the whole amount to the Treasury.
 6. Indexed Genesis Fees SHALL be subject to the same liability cap as deposits.
 7. THE Authority SHALL be able to set the Operator Share, at most 10,000 basis points, and the Treasury, which SHALL NOT
-   be the zero address or the Router Diamond.
+   be the zero address or the Router Diamond. Changing the Operator Share SHALL first collect Genesis Fees, so fees
+   attributed before the change are split at the old share.
 
 ### Requirement 21: Credit Recovery Distribution
 
@@ -436,16 +437,18 @@ Operators, so that recovery value stays with the Operators.
 2. `genesisRecoveryReady()` SHALL return true only while the Router Diamond holds the Distributor Role.
 3. ONLY the Operator Vault SHALL be able to report a Credit Recovery. IF the reported amount is zero or exceeds the
    STATICS the Router Diamond holds above its STATICS liability, THEN the report SHALL revert.
-4. WHEN STATICS is a registered Reward Asset, THE Router Diamond SHALL credit a Credit Recovery in full through the
-   Reward Index, holding it as a Held Forfeiture while Total Weight is zero. Otherwise it SHALL send it to the
-   Treasury.
-5. ONLY the Fee Receiver's active distributor, other than the Router Diamond, SHALL be able to hand the Router Diamond
-   pending recovery, as the outgoing distributor does during a distributor handoff. It SHALL be booked as in 21.3 and
-   21.4.
+4. WHEN STATICS is a registered Reward Asset with deposits enabled, THE Router Diamond SHALL credit a Credit Recovery
+   in full through the Reward Index, holding it as a Held Forfeiture while Total Weight is zero. Otherwise it SHALL
+   send it to the Treasury.
+5. ONLY the Fee Receiver's active distributor, other than the Router Diamond, and only while the Router Diamond is the
+   Fee Receiver's pending distributor, SHALL be able to hand the Router Diamond pending recovery. That holds only while
+   the Fee Receiver hands the Distributor Role to the Router Diamond. It SHALL be booked as in 21.3 and 21.4.
 6. ONLY the Fee Receiver SHALL be able to migrate the Router Diamond's pending recovery to a successor distributor.
-   Migration SHALL transfer the whole STATICS Held Forfeiture, remove it from the STATICS liability, and notify the
-   successor.
-7. `pendingGenesisRecovery()` SHALL report the STATICS Held Forfeiture.
+   WHILE Total Weight is zero, migration SHALL transfer the whole STATICS Held Forfeiture, remove it from the STATICS
+   liability, and notify the successor. WHILE Total Weight is nonzero, the held STATICS belongs to registered Operators:
+   migration SHALL release it into the Reward Index and transfer nothing.
+7. `pendingGenesisRecovery()` SHALL report what a migration would transfer: the STATICS Held Forfeiture while Total
+   Weight is zero, and zero otherwise.
 
 ### Requirement 22: Genesis Handoff
 
