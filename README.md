@@ -4,10 +4,14 @@ Standalone, multiplier-weighted ERC-20 reward routing for Statics Operator NFTs.
 
 ## Router Diamond (successor)
 
-The Operator Fee Router Diamond pays only Operators whose current owner has registered them. It checks each
-registration lazily against the Statics transfer nonce, the owner and the activation multiplier, and forfeits stale
-registrations to the remaining registered weight. It is an EIP-2535 Diamond that governance can finalize permanently,
-and Statics never calls it during a transfer.
+The Operator Fee Router Diamond pays only Operators whose current owner has registered them. It is an EIP-2535 Diamond
+that governance can finalize permanently.
+
+It takes over the launch distributor's two roles in the deployed Genesis system. As the activation registry's
+consumer, it records a nonce for every Operator transfer and does nothing else during the transfer. As the fee
+receiver's distributor, it splits the canonical pool's fees between registered Operators and the treasury, and it
+receives STATICS the vault recovers from defaulted credit. It checks each registration lazily against the recorded
+nonce, the owner and the activation multiplier, and forfeits stale registrations to the remaining registered weight.
 
 - [Architecture](docs/diamond-architecture.md)
 - [Deployment runbook](docs/diamond-deployment.md)
