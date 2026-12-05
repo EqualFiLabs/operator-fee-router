@@ -353,7 +353,7 @@ Each top-level group is one or two commits.
     - Details: the rehearsal README, the runbook's rehearsal and upgrade steps, and a committed results summary.
     - _Requirements: 19.8, 23.9_
 
-- [ ] 21. Checkpoint: a complete rehearsal passes from a clean commit, its offline check passes, CI is green and the
+- [x] 21. Checkpoint: a complete rehearsal passes from a clean commit, its offline check passes, CI is green and the
   results summary is committed.
 
 ## External Changes (tracked outside this repository)
