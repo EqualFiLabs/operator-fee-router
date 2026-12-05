@@ -12,5 +12,6 @@
 /emv-*-certora-*/
 /.rehearsal-results/
 /scripts/mainnet-rehearsal/__pycache__/
+/scripts/diamond-rehearsal/__pycache__/
 /test/__pycache__/
 /script/__pycache__/
