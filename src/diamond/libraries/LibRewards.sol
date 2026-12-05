@@ -110,6 +110,22 @@ library LibRewards {
         return true;
     }
 
+    /// @notice Books `amount` of an asset the router already holds as Operator rewards: indexed across Total Weight,
+    /// or held until weight exists. The caller checks that the tokens arrived.
+    function credit(LibRouterStorage.Layout storage l, address asset, RewardBook storage book, uint256 amount)
+        internal
+    {
+        uint256 liability = book.liability;
+        if (amount > RouterConstants.MAX_OUTSTANDING_REWARD_UNITS - liability) {
+            revert IRouterErrors.RewardLiabilityLimitExceeded(
+                asset, liability, amount, RouterConstants.MAX_OUTSTANDING_REWARD_UNITS
+            );
+        }
+        distribute(l, asset, book, amount, 0);
+        book.totalAdded += amount;
+        book.liability = liability + amount;
+    }
+
     /// @notice Adds two (whole, RAY-fraction) pairs whose fractions are each below RAY.
     function addScaled(uint256 amountA, uint256 remainderA, uint256 amountB, uint256 remainderB)
         internal

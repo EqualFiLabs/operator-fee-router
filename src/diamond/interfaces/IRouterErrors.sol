@@ -32,12 +32,10 @@ interface IRouterErrors {
     // Initialization
     error ZeroAddress();
     error AddressHasNoCode(address account);
-    error InvalidCollectionSize(uint256 actual);
-    error InvalidCollectionVault(address expected, address actual);
-    error InvalidCollectionRegistry(address expected, address actual);
-    error InvalidRegistryCollection(address expected, address actual);
-    error InvalidStaticsCollection(address expected, address actual);
-    error InvalidStaticsVault(address expected, address actual);
+    error InvalidRewardShare(uint256 shareBps);
+
+    // Genesis roles
+    error UnexpectedRecoveryFunds(address asset, uint256 expected, uint256 available);
 
     // Reward assets and deposits
     error RewardAssetAlreadyRegistered(address asset);

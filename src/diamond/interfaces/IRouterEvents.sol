@@ -8,7 +8,9 @@ interface IRouterEvents {
         address operatorCollection,
         address activationRegistry,
         address operatorVault,
-        address staticsDiamond,
+        address feeReceiver,
+        address treasury,
+        uint16 genesisRewardShareBps,
         uint64 maturityDelay
     );
     event RouterFinalized();
@@ -35,6 +37,16 @@ interface IRouterEvents {
         address indexed asset, uint256 amount, uint256 remainderRay, uint256 heldAmount, uint256 heldRemainderRay
     );
     event HeldForfeitureReleased(address indexed asset, uint256 amount, uint256 remainderRay, uint256 denominator);
+
+    // Genesis roles
+    event GenesisConsumerAccepted(uint64 trackingStartedAt);
+    event GenesisTransferObserved(uint256 indexed operatorId, uint64 nonce, uint64 transferredAt);
+    event GenesisDistributorAccepted();
+    event GenesisFeesHarvested(address indexed asset, uint256 amount, uint256 operatorAmount, uint256 treasuryAmount);
+    event GenesisRecoveryAccrued(address indexed from, uint256 amount, uint256 operatorAmount, uint256 treasuryAmount);
+    event PendingGenesisRecoveryMigrated(address indexed successor, uint256 amount);
+    event GenesisRewardShareUpdated(uint16 previousShareBps, uint16 newShareBps);
+    event GenesisTreasuryUpdated(address indexed previousTreasury, address indexed newTreasury);
 
     // Operators
     event OperatorRegistered(

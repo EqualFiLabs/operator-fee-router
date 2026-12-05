@@ -1,5 +1,79 @@
 # Formal verification summary
 
+## Router Diamond — December 4, 2026, Genesis roles
+
+Both provers ran on commit `fc8639d08fae384066da8c8cca6245d0aa595989`. Solidity 0.8.38+commit.1835d247, Cancun,
+optimizer 200 runs, via IR disabled, metadata hash `ipfs` with CBOR. Halmos 0.3.3 and certora-cli 8.18.0 ran on a
+dedicated verification host with Foundry 1.7.1, the toolchain CI pins. Foundry 1.7.1 and 1.9.0 builds produce
+identical runtime bytecode for every release contract:
+
+| Contract | Runtime code hash |
+|---|---|
+| `OperatorFeeRouterDiamond` | `0xfe09edd5a4d21c5bcaa4f566857dd7bc69cc6d61e7d4ffcd64afc2592578c599` |
+| `OperatorFeeRouterInit` | `0xbfb391aa9673d06a68cf1f520aaa48b70c216e3734b8364906eefec6089f1711` |
+| `DiamondCutFacet` | `0xf68aa5d9e146e872b1749a0cdfe35077802f1c542bb4fe68ca73ef1131522777` |
+| `DiamondLoupeFacet` | `0xc7af3827dd5a8a7ded53fa5d68d1e9a6d40e6fed9523c6bc7bcf8d6c39346f44` |
+| `GovernanceFacet` | `0x73ff04c337d9be551766f0bc7ed4461325b1e60ee9e7fef4bd2195b8a3e16295` |
+| `RewardAssetFacet` | `0x581779f859f85df3864f39bd17ac9baf5cc9b8b3c30142672210ee0224547c54` |
+| `RewardDepositFacet` | `0x3c18a2dc79c42f02e1286f21a0e30d37adeb7ce097937fda83fc0d9f25ba165c` |
+| `OperatorFacet` | `0x62efb98471cc98bec069ad0045a1f14d532331853c3cc1b9f314e3415fda8c6c` |
+| `RouterViewFacet` | `0x9f14c4bc30ab2481c0fe46bc7f670e12bb19e384268ff96908373e6b4c39b109` |
+| `GenesisFacet` | `0x01a1fb775cf9f4cc1a2253e5ac8f0405a22843d15363295afb338198f31c5528` |
+
+### What changed since the finalization safeguards
+
+- The router is the activation registry's consumer and the fee receiver's distributor. The new `GenesisFacet` records
+  transfers in the router's own storage, collects and splits pool fees, and books and migrates credit recovery.
+- Registration validity reads the router's transfer record instead of the Statics Diamond, and registration requires
+  the router to be the registry's active consumer.
+- Registrations, weight upgrades and Operator-share changes collect pool fees first.
+- The initializer reads the registry, vault, STATICS and numeraire from the collection and fee receiver.
+
+### Halmos
+
+The guarded runner passed all 46 properties and exited successfully with no incomplete-proof warnings: the 32 V1
+properties plus 14 Router Diamond properties. The Diamond setup now installs `GenesisFacet` and has the router accept
+the consumer role. Three properties changed with it:
+
+- `check_RegistrationRequiresTracking`: registration succeeds exactly when the router is the registry's active consumer
+  (4 paths);
+- `check_ValidityPredicate`: every combination of sale, round trip, activation, multiplier override and the consumer
+  role moving away before the transfers gives the expected status (86 paths);
+- `check_StaleRegistrationIsNeverPaid`: under the same events, a claim pays only the current owner-registrant, or
+  nothing (37 paths).
+
+`check_ClaimsSurviveTrackingOutage` now clears or moves the consumer role, and claims still pay in full (3 paths). The
+other 10 Diamond properties passed unchanged.
+
+### Certora
+
+`RouterDiamondMath.conf` verified its 3 rules. `RouterDiamondAccounting.conf` verified 10 properties: the 9 from the
+finalization safeguards, plus `harvestSplitsExactly`. The harness now includes `GenesisFacet`, so the parametric rules
+range over 24 non-view entry points, 8 of them new:
+
+- `solvency`, `conservation` and `assetListIsLive`: the induction base and all 24 entry points;
+- `indexNeverDecreases` and `onlyAuthorityChangesConfiguration`: all 24, the latter now also covering the treasury and
+  Operator share;
+- `finalizationIsPermanent`: 23, with `finalize()` excluded as before.
+
+`harvestSplitsExactly` proves that a harvest indexes at most the Operator share of what the fee receiver pays, sends
+exactly the rest to the treasury, and leaves no unaccounted STATICS in the router. Each result was SUCCESS, neither
+job timed out, and every sanity check found a reachable path, so no rule is vacuous.
+
+### Bounds and limits
+
+- The loop bound of 4 and the limit of two registered assets from the review fixes still apply.
+- The fee receiver is abstract. Its calls return any value and change nothing, except that a fee claim moves exactly
+  the attributed amount, an arbitrary value per asset, from the fee receiver to the router. Harvesting has no effect
+  in the model. The live fee receiver's behaviour is covered by the fork tests.
+- The registry handoff and a successor distributor's callback are summarized as returning without side effects.
+- `syncMovesNoValue` assumes no fees are attributed to the router; with fees attributed, an upgrade collects them, which
+  `harvestSplitsExactly` covers. `harvestSplitsExactly` assumes STATICS is the linked token, the numeraire is another
+  token, and the treasury, fee receiver and router are distinct.
+- Who may call the recovery entry points is checked by unit and fork tests. The proofs treat the active and pending
+  distributor as arbitrary, so solvency and conservation hold whoever calls them.
+- A facet that writes the Diamond's storage directly remains outside every proof, as before.
+
 ## Router Diamond — December 3, 2026, finalization safeguards
 
 Both provers ran on commit `5ea5cee0f8f9699cbabfe00caa2bd25c455488a6`. Solidity 0.8.38+commit.1835d247, Cancun,

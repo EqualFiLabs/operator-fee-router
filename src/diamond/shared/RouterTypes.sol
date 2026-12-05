@@ -58,6 +58,12 @@ struct RewardBook {
     bool depositsEnabled;
 }
 
+/// @notice Transfer record kept while the router is the activation registry's consumer.
+struct TransferState {
+    uint64 nonce;
+    uint64 lastTransferAt;
+}
+
 /// @notice Per-Operator, per-asset settlement state.
 /// @dev The remainder is below RAY (< 2^90) and accrued never exceeds the asset's liability (<= 2^96 - 1), so both
 /// share one slot.
@@ -69,6 +75,7 @@ struct OperatorAssetState {
 
 library RouterConstants {
     uint256 internal constant RAY = 1e27;
+    uint256 internal constant BPS = 10_000;
     uint256 internal constant COLLECTION_SIZE = 5_555;
     uint256 internal constant MAX_REWARD_ASSETS = 64;
     uint8 internal constant MAX_REWARD_ASSET_DECIMALS = 18;

@@ -2,31 +2,53 @@
 
 ## Introduction
 
-The Operator Fee Router distributes ERC-20 revenue from contributors such as Bonanza and Rooms to registered Statics
-Genesis Operators, in proportion to each Operator's activation multiplier.
+The Operator Fee Router distributes ERC-20 revenue to registered Statics Genesis Operators, in proportion to each
+Operator's activation multiplier. The revenue comes from contributors such as Bonanza and Rooms, from the Operator share
+of the canonical STATICS pool's fees, and from STATICS that the Genesis vault recovers from defaulted credit.
 
 The router is an EIP-2535 Diamond. It can be upgraded through governance until an irreversible `finalize()`
 permanently disables upgrades.
 
+The router takes over two roles in the deployed Genesis system from the launch distributor. As the Activation
+Registry's consumer, it is called on every Operator transfer and records only a per-Operator transfer counter and time.
+As the Fee Receiver's distributor, it collects the pool's fees, splits them between registered Operators and the
+treasury, and receives the vault's credit recoveries. The deployed Genesis contracts are used as they are.
+
 Operators earn only after their current owner registers them, and only once the holding period since their last
-transfer has passed. The router never runs inside an NFT transfer. When it next touches a registration, it checks it
-against the owner and the transfer nonce recorded by the Statics Diamond. If the token has been transferred since
-registration, it forfeits that registration's unclaimed rewards to the remaining registered Operators.
+transfer has passed. When the router next touches a registration, it checks it against the owner and the transfer
+nonce it recorded. If the token has been transferred since registration, it forfeits that registration's unclaimed
+rewards to the remaining registered Operators.
 
 ## Glossary
 
 - **Router Diamond:** the EIP-2535 proxy, at one address, that holds all router state and reward tokens.
-- **Statics Diamond:** the Statics protocol Diamond. It records Genesis transfer state through the Activation
-  Registry's transfer callback.
 - **Operator:** a Statics Genesis NFT, IDs 1–5,555.
 - **Operator Collection:** the Statics Genesis ERC-721 contract.
-- **Activation Registry:** the Genesis activation registry. It is the source of each Operator's `multiplierBps`.
-- **Operator Vault:** the Statics Genesis vault. It holds unsold inventory and never earns.
-- **Transfer Nonce:** a per-Operator counter that the Statics Diamond increments on every owner-changing transfer,
-  including vault recovery.
-- **Last Transfer Time:** the timestamp of an Operator's most recent owner-changing transfer, as recorded by the
-  Statics Diamond.
-- **Tracking Start:** the timestamp at which the Statics Diamond began recording transfers.
+- **Activation Registry:** the Genesis activation registry. It is the source of each Operator's `multiplierBps`, and
+  it calls its active consumer on every Operator transfer and activation.
+- **Operator Vault:** the Statics Genesis vault. It holds unsold inventory, lends against Operators and never earns.
+- **Fee Receiver:** the deployed Statics fee receiver. It collects the canonical STATICS pool's fees and attributes
+  them to its active distributor.
+- **Launch Distributor:** the deployed Genesis launch distributor, which holds the consumer and distributor roles until
+  the Genesis Handoff.
+- **Genesis Owner:** the account that owns the deployed Genesis contracts and proposes their role handoffs.
+- **Consumer Role:** being the Activation Registry's active consumer.
+- **Distributor Role:** being the Fee Receiver's active distributor. The Operator Vault also treats the active
+  distributor as its recovery distributor.
+- **Genesis Handoff:** the sequence that moves both roles from the Launch Distributor to the Router Diamond.
+- **STATICS:** the Statics token, one side of the canonical pool and the asset of Credit Recoveries.
+- **Numeraire:** the canonical pool's other asset, WETH.
+- **Genesis Fees:** STATICS and Numeraire that the Fee Receiver attributes to the Router Diamond.
+- **Operator Share:** the fraction of Genesis Fees, in basis points, indexed for registered Operators. It is 4,000 at
+  deployment, the Launch Distributor's live setting.
+- **Treasury:** the account that receives Genesis Fees outside the Operator Share.
+- **Credit Recovery:** STATICS that the Operator Vault sends its recovery distributor when it takes back the Operator
+  of a defaulted credit.
+- **Transfer Nonce:** a per-Operator counter that the Router Diamond increments when the Activation Registry reports an
+  owner-changing transfer, including vault recovery.
+- **Last Transfer Time:** the timestamp of an Operator's most recent owner-changing transfer, as recorded by the Router
+  Diamond.
+- **Tracking Start:** the timestamp at which the Router Diamond last accepted the Consumer Role.
 - **Maturity Delay:** the minimum time after the Last Transfer Time, or after Tracking Start for an Operator not
   transferred since, before the Operator can be registered.
 - **Registration:** the router's record of an Operator's owner, Transfer Nonce and Weight at the time it was
@@ -41,7 +63,8 @@ registration, it forfeits that registration's unclaimed rewards to the remaining
 - **Forfeiture:** removing a Stale Registration's unclaimed rewards and redistributing them.
 - **Held Forfeiture:** forfeited rewards of one asset that are waiting for nonzero Total Weight.
 - **Contributor:** any account that deposits revenue through `addRewards`.
-- **Authority:** the governance account that controls Diamond cuts and configuration.
+- **Authority:** the governance account that controls Diamond cuts and configuration: the router timelock, and later a
+  DAO.
 - **Asset Manager:** the Authority, or an account the Authority designates for fast reward-asset registration and
   enablement.
 - **Finalization:** permanently disabling Diamond cuts.
@@ -80,8 +103,8 @@ its rules cannot change afterwards.
    does.
 5. Finalization SHALL NOT change balances, Registrations, Reward Indexes, liabilities or the selector-to-facet
    mapping.
-6. After Finalization, THE Router Diamond SHALL keep the configuration powers listed in Requirements 4, 12 and 13,
-   unless the Authority renounces them explicitly.
+6. After Finalization, THE Router Diamond SHALL keep the configuration powers listed in Requirements 4, 12, 13 and
+   20.7, unless the Authority renounces them explicitly.
 7. THE Authority SHALL be able to renounce authority only after Finalization.
 8. After Finalization, THE Router Diamond SHALL reject a selector change made through its shared cut logic by any
    facet, not only through `diamondCut`.
@@ -90,23 +113,20 @@ its rules cannot change afterwards.
 
 ### Requirement 3: Initialization and External Dependencies
 
-**User Story:** As a deployer, I want the external dependencies checked and fixed at initialization, so that the
-router cannot be wired to inconsistent Statics contracts.
+**User Story:** As a deployer, I want the router's dependencies read from the deployed Genesis system at
+initialization, so that the router cannot be wired to contracts that disagree with each other.
 
 #### Acceptance Criteria
 
-1. THE Router Diamond SHALL record the Operator Collection, Activation Registry, Operator Vault and Statics Diamond
-   addresses once, at initialization.
-2. IF any of those addresses has no code, THEN initialization SHALL revert.
-3. IF the collection's `COLLECTION_SIZE` is not 5,555, THEN initialization SHALL revert.
-4. IF the collection's `vault()` or `activationRegistry()` does not match the configured address, THEN initialization
-   SHALL revert.
-5. IF the registry's `genesisCollection()` does not match the configured collection, THEN initialization SHALL
-   revert.
-6. IF the Statics Diamond's `genesisCollection()` or `genesisRecoveryVault()` does not match the configured addresses,
-   THEN initialization SHALL revert.
-7. THE Router Diamond SHALL NOT expose any function that changes these addresses after initialization.
-8. IF initialization is attempted a second time, THEN THE Router Diamond SHALL revert.
+1. Initialization SHALL take only the Operator Collection, the Fee Receiver, the Treasury and the Operator Share.
+2. THE Router Diamond SHALL read the Activation Registry and Operator Vault from the collection (`activationRegistry()`
+   and `vault()`), and STATICS and the Numeraire from the Fee Receiver (`statics()` and `numeraire()`), and SHALL
+   record them once.
+3. IF the Treasury is the zero address or the Router Diamond, or the Operator Share exceeds 10,000 basis points, THEN
+   initialization SHALL revert.
+4. THE Router Diamond SHALL NOT expose any function that changes the recorded dependencies after initialization.
+5. IF initialization is attempted a second time, THEN THE Router Diamond SHALL revert.
+6. Initialization SHALL NOT register any Reward Asset.
 
 ### Requirement 4: Reward Asset Management
 
@@ -153,8 +173,7 @@ credited immediately.
 
 1. ONLY the current `ownerOf` an Operator SHALL be able to register it. Token approvals SHALL NOT grant this right.
 2. IF the owner is the Operator Vault, THEN registration SHALL revert.
-3. IF Tracking Start is zero, or the Statics Diamond is not the Activation Registry's active consumer, THEN
-   registration SHALL revert.
+3. IF Tracking Start is zero, or the Router Diamond does not hold the Consumer Role, THEN registration SHALL revert.
 4. IF fewer than the Maturity Delay seconds have passed since the Operator's Last Transfer Time, or since Tracking
    Start when it has not been transferred since, THEN registration SHALL revert.
 5. IF the Operator already has a Valid Registration, THEN registration SHALL revert.
@@ -167,6 +186,8 @@ credited immediately.
    design.
 9. WHEN a batch registration includes Stale Registrations, THE Router Diamond SHALL process all of them before
    creating any Registration in that batch, so no Registration created by the batch shares in those forfeitures.
+10. Before creating any Registration, THE Router Diamond SHALL collect Genesis Fees under Requirement 20.3, so no new
+    Registration shares in fees attributed before it. A batch SHALL collect once.
 
 ### Requirement 7: Registration Validity
 
@@ -175,8 +196,9 @@ Operator, so that a sale or round trip cannot carry earnings to anyone else.
 
 #### Acceptance Criteria
 
-1. THE Router Diamond SHALL treat a Registration as valid only while its stored owner and stored Transfer Nonce match
-   the live values and its stored Weight does not exceed the live `multiplierBps`.
+1. THE Router Diamond SHALL treat a Registration as valid only while its stored owner matches the live `ownerOf`, its
+   stored Transfer Nonce matches the recorded Transfer Nonce, and its stored Weight does not exceed the live
+   `multiplierBps`.
 2. Before any claim, sync or re-registration acts on a Registration, THE Router Diamond SHALL check whether it is
    valid.
 3. ANY account SHALL be able to sync an Operator. A sync SHALL process a Stale Registration under Requirement 8 and
@@ -201,6 +223,8 @@ registered Operators, so that no value is lost or captured by the old or new own
    owner, except as part of a later redistribution to all registered Weight.
 5. Forfeiture SHALL NOT change any Reward Asset's total liability.
 6. ANY account SHALL be able to redistribute an asset's Held Forfeiture while Total Weight is nonzero.
+7. Vault recovery SHALL be treated as an owner-changing transfer: a defaulted borrower's Registration is processed like
+   any other Stale Registration, and its unclaimed rewards are forfeited.
 
 ### Requirement 9: Weight Changes Without Transfer
 
@@ -215,6 +239,8 @@ that activation takes effect on future deposits.
    it.
 3. THE Router Diamond SHALL NOT lower a Registration's Weight. A live `multiplierBps` below the stored Weight makes the
    Registration stale.
+4. Before raising a Weight, THE Router Diamond SHALL collect Genesis Fees under Requirement 20.3. A call that raises
+   several Weights SHALL collect at most once.
 
 ### Requirement 10: Claims
 
@@ -243,8 +269,9 @@ owes.
 2. THE Router Diamond's balance of each Reward Asset SHALL always be at least its outstanding liability.
 3. Rounding SHALL never credit more than was deposited. Index and settlement remainders SHALL be carried, not
    discarded.
-4. FOR each Reward Asset, the following SHALL equal total deposits: amount claimed, plus amount claimable, plus Held
-   Forfeitures, plus expired liability, plus unindexed remainder.
+4. FOR each Reward Asset, the following SHALL equal the total credited through deposits, indexed Genesis Fees and
+   Credit Recoveries: amount claimed or migrated, plus amount claimable, plus Held Forfeitures, plus expired liability,
+   plus unindexed remainder.
 
 ### Requirement 12: Surplus Recovery
 
@@ -271,17 +298,17 @@ Operators are held briefly around large deposits.
 
 ### Requirement 14: Degraded Transfer Tracking
 
-**User Story:** As a registered Operator holder, I want to keep claiming if the Statics Diamond's tracking becomes
-unavailable, so that my rewards are never frozen by an external dependency.
+**User Story:** As a registered Operator holder, I want to keep claiming if the Genesis Owner moves the Consumer Role
+away from the router, so that my rewards are never frozen by a role change.
 
 #### Acceptance Criteria
 
-1. IF the Statics Diamond is not the Activation Registry's active consumer, or its transfer-state view reverts, THEN
-   new registrations SHALL revert.
-2. IF the transfer-state view reverts or returns malformed data, THEN claims and syncs SHALL continue, judging
-   validity by owner and `multiplierBps` alone. WHILE the view returns data, THE Router Diamond SHALL keep checking the
-   Transfer Nonce.
+1. IF the Router Diamond does not hold the Consumer Role, THEN new registrations SHALL revert.
+2. WHILE the Router Diamond does not hold the Consumer Role, claims and syncs SHALL continue, judging validity by the
+   owner, the recorded Transfer Nonce (which no longer advances) and `multiplierBps`.
 3. THE Router Diamond SHALL expose a view reporting whether transfer tracking is currently available.
+4. WHEN the Router Diamond accepts the Consumer Role again, Tracking Start SHALL move to that time, so every Operator
+   matures again before it can be registered.
 
 ### Requirement 15: Contributor Compatibility
 
@@ -309,9 +336,12 @@ eligibility can be reconstructed and shown.
    - registration and Weight changes;
    - Forfeiture, Held Forfeiture and redistribution;
    - claims and surplus recovery;
-   - Maturity Delay changes, Authority transfers and Finalization.
+   - Maturity Delay changes, Authority transfers and Finalization;
+   - Consumer and Distributor Role acceptance and recorded transfers;
+   - Genesis Fee collection, Credit Recoveries and recovery migration;
+   - Operator Share and Treasury changes.
 2. THE Router Diamond SHALL expose, per Operator: its Registration, whether it is valid, its earliest registration
-   time and its pending rewards per asset.
+   time, its recorded Transfer Nonce and Last Transfer Time, and its pending rewards per asset.
 3. Pending rewards for a Stale Registration SHALL be reported as zero.
 
 ### Requirement 17: Safety
@@ -327,21 +357,22 @@ that a malicious token or receiver cannot corrupt accounting.
 3. THE Router Diamond SHALL support only exact-transfer, non-rebasing ERC-20 Reward Assets, and SHALL revert on any
    inexact transfer.
 
-### Requirement 18: Statics Transfer-Source Interface
+### Requirement 18: Activation Registry Consumer
 
-**User Story:** As the router, I need a minimal, stable transfer record from the Statics Diamond, so that I can detect
-transfers without being called during them.
+**User Story:** As an Operator holder, I want every transfer reported to the router with as little work as possible,
+so that transfers are detected without the router ever making a transfer fail.
 
 #### Acceptance Criteria
 
-1. THE Router Diamond SHALL depend only on these Statics Diamond views:
-   - `genesisTransferState(uint256) → (uint64 nonce, uint64 lastTransferAt)`;
-   - `genesisTransferTrackingStartedAt() → uint64`;
-   - `genesisCollection()`;
-   - `genesisRecoveryVault()`.
-2. THE Statics Diamond SHALL increment the Transfer Nonce and set Last Transfer Time on every owner-changing transfer,
-   including `recoverToVault`, and SHALL never decrease a Transfer Nonce.
-3. THE Statics Diamond SHALL NOT call the router during a Genesis transfer.
+1. THE Router Diamond SHALL implement `onGenesisTransition(uint256,address,address,uint16,uint16)` and SHALL accept it
+   only from the Activation Registry.
+2. WHEN the previous and next owners differ, THE Router Diamond SHALL increment the Operator's Transfer Nonce and set
+   its Last Transfer Time to the block time. WHEN they are equal, as on an activation, it SHALL change nothing.
+3. THE callback SHALL make no external call, settle nothing and take no reentrancy lock, so its cost does not depend on
+   the number of Reward Assets and an open router call cannot make an Operator transfer revert.
+4. A Transfer Nonce SHALL never decrease.
+5. ANY account SHALL be able to complete a consumer handoff that the Activation Registry's owner proposed to the Router
+   Diamond. Completing it SHALL set Tracking Start to that time.
 
 ### Requirement 19: Deployment and Verification
 
@@ -357,19 +388,93 @@ be proven to match the source.
    address, runtime code hash and selector set in a deployment record.
 4. THE Router Diamond SHALL NOT have a Reward Asset registered or a Contributor pointed at it until every deployed
    contract has full-match explorer verification.
-5. THE deployment SHALL target Robinhood Chain, chain ID 4663, and SHALL be rehearsed on a mainnet fork first.
+5. THE deployment SHALL target Robinhood Chain, chain ID 4663, and SHALL be rehearsed on a mainnet fork first,
+   including the Genesis Handoff against the deployed Genesis contracts.
 6. THE final deployment record SHALL be written only after the Diamond's creation transaction input and every
-   deployed contract's runtime code match the metadata-checked release build, and transfer tracking is available.
+   deployed contract's runtime code match the metadata-checked release build, and the Router Diamond reports the
+   recorded dependencies, Treasury and Operator Share. It SHALL NOT require the Genesis roles, which move only after
+   verification.
 7. THE deployment tooling SHALL provide a read-only check, run before `finalize()` executes, that passes only when the
    Router Diamond is unfinalized, every installed facet's runtime code equals a distinct release facet, every release
    facet is installed, the loupe routes exactly each facet's release selectors to it, the dependencies match the final
-   deployment record and transfer tracking is available.
+   deployment record and the Router Diamond holds both the Consumer and Distributor Roles.
+8. Before any cut executes, it SHALL be rehearsed on a mainnet fork, including an Operator transfer, a registration
+   and a claim after the cut. A cut that breaks the transfer callback would make every Operator transfer revert.
+
+### Requirement 20: Genesis Fee Distribution
+
+**User Story:** As an Operator holder, I want the Operator Share of the canonical pool's fees paid through the router,
+so that registered Operators earn pool revenue alongside contributor deposits.
+
+#### Acceptance Criteria
+
+1. ANY account SHALL be able to complete a distributor handoff that the Fee Receiver's owner proposed to the Router
+   Diamond.
+2. ANY account SHALL be able to collect Genesis Fees.
+3. WHEN collecting, THE Router Diamond SHALL ask the Fee Receiver to harvest the pool while the Router Diamond holds
+   the Distributor Role, SHALL continue if that harvest fails, and SHALL then claim its whole STATICS and Numeraire
+   attribution.
+4. THE Router Diamond SHALL require each claim to report and deliver exactly the attributed amount.
+5. FOR each claimed asset, WHEN the asset is a registered Reward Asset with deposits enabled and Total Weight is
+   nonzero, THE Router Diamond SHALL index the Operator Share of the amount, rounded down, through the Reward Index and
+   SHALL send the rest to the Treasury. Otherwise it SHALL send the whole amount to the Treasury.
+6. Indexed Genesis Fees SHALL be subject to the same liability cap as deposits.
+7. THE Authority SHALL be able to set the Operator Share, at most 10,000 basis points, and the Treasury, which SHALL NOT
+   be the zero address or the Router Diamond. Changing the Operator Share SHALL first collect Genesis Fees, so fees
+   attributed before the change are split at the old share.
+
+### Requirement 21: Credit Recovery Distribution
+
+**User Story:** As an Operator holder, I want STATICS recovered from defaulted Genesis credit to go to registered
+Operators, so that recovery value stays with the Operators.
+
+#### Acceptance Criteria
+
+1. THE Router Diamond SHALL implement the recovery-distributor interface that the Operator Vault and Fee Receiver call:
+   `genesisRecoveryVault`, `genesisRecoveryAsset`, `genesisRecoveryReady`, `pendingGenesisRecovery`,
+   `checkpointGenesisRecovery`, `accrueGenesisRecovery`, `acceptPendingGenesisRecovery` and
+   `migratePendingGenesisRecovery`.
+2. `genesisRecoveryReady()` SHALL return true only while the Router Diamond holds the Distributor Role.
+3. ONLY the Operator Vault SHALL be able to report a Credit Recovery. IF the reported amount is zero or exceeds the
+   STATICS the Router Diamond holds above its STATICS liability, THEN the report SHALL revert.
+4. WHEN STATICS is a registered Reward Asset with deposits enabled, THE Router Diamond SHALL credit a Credit Recovery
+   in full through the Reward Index, holding it as a Held Forfeiture while Total Weight is zero. Otherwise it SHALL
+   send it to the Treasury.
+5. ONLY the Fee Receiver's active distributor, other than the Router Diamond, and only while the Router Diamond is the
+   Fee Receiver's pending distributor, SHALL be able to hand the Router Diamond pending recovery. That holds only while
+   the Fee Receiver hands the Distributor Role to the Router Diamond. It SHALL be booked as in 21.3 and 21.4.
+6. ONLY the Fee Receiver SHALL be able to migrate the Router Diamond's pending recovery to a successor distributor.
+   WHILE Total Weight is zero, migration SHALL transfer the whole STATICS Held Forfeiture, remove it from the STATICS
+   liability, and notify the successor. WHILE Total Weight is nonzero, the held STATICS belongs to registered Operators:
+   migration SHALL release it into the Reward Index and transfer nothing.
+7. `pendingGenesisRecovery()` SHALL report what a migration would transfer: the STATICS Held Forfeiture while Total
+   Weight is zero, and zero otherwise.
+
+### Requirement 22: Genesis Handoff
+
+**User Story:** As the Genesis Owner, I want both roles moved from the Launch Distributor to the router in one
+reviewed sequence, so that no transfer, fee or recovery is lost between them.
+
+#### Acceptance Criteria
+
+1. THE Genesis Handoff SHALL run, in order: propose the Router Diamond as the Fee Receiver's distributor; the Router
+   Diamond accepts; finalize the Launch Distributor's rewards; propose the Router Diamond as the Activation Registry's
+   consumer; the Router Diamond accepts.
+2. THE Genesis Handoff SHALL start only after every deployed router contract has full-match explorer verification,
+   and after STATICS and the Numeraire are registered as Reward Assets.
+3. Fees attributed before the Router Diamond accepts the Distributor Role SHALL stay with the Launch Distributor, and
+   its pending recovery SHALL move to the Router Diamond.
+4. THE Fee Receiver activates each distributor only once, so a Router Diamond that loses the Distributor Role SHALL
+   NOT expect to regain it.
 
 ## Non-Goals
 
 - Migrating V1 state. V1 holds no balances.
-- Bootstrapping or automatically enrolling Operators.
-- Any callback into the router during a Genesis transfer.
+- Bootstrapping or automatically enrolling Operators, including carrying over Launch Distributor registrations.
+- Settlement or any external call inside the transfer callback.
 - Streaming deposits over time.
-- Crediting the previous owner on transfer. Unclaimed rewards are forfeited, so owners claim before selling.
+- Crediting the previous owner on transfer, including a defaulted borrower on vault recovery. Unclaimed rewards are
+  forfeited, so owners claim before selling.
+- Holding Genesis Fees for Operators while none are registered.
+- Any change to the deployed Genesis contracts.
 - A global pause.

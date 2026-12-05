@@ -3,6 +3,7 @@ pragma solidity 0.8.38;
 
 import {IOperators} from "../interfaces/IOperators.sol";
 import {LibExactTransfer} from "../libraries/LibExactTransfer.sol";
+import {LibGenesisFees} from "../libraries/LibGenesisFees.sol";
 import {LibRegistration} from "../libraries/LibRegistration.sol";
 import {LibRewards} from "../libraries/LibRewards.sol";
 import {LibRouterStorage} from "../libraries/LibRouterStorage.sol";
@@ -21,6 +22,7 @@ contract OperatorFacet is IOperators, RouterModifiers {
     function registerOperator(uint256 operatorId) external nonReentrant {
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
         (uint64 nonce, uint16 weight) = _prepareRegistration(l, operatorId, _requireTracking(l));
+        LibGenesisFees.collect(l);
         _register(l, operatorId, nonce, weight);
     }
 
@@ -36,21 +38,23 @@ contract OperatorFacet is IOperators, RouterModifiers {
         for (uint256 i; i < count; ++i) {
             (nonces[i], weights[i]) = _prepareRegistration(l, operatorIds[i], trackingStartedAt);
         }
+        LibGenesisFees.collect(l);
         for (uint256 i; i < count; ++i) {
             _register(l, operatorIds[i], nonces[i], weights[i]);
         }
     }
 
-    function syncOperator(uint256 operatorId) external nonReentrant returns (SyncResult) {
-        return _sync(LibRouterStorage.state(), operatorId);
+    function syncOperator(uint256 operatorId) external nonReentrant returns (SyncResult result) {
+        (result,) = _sync(LibRouterStorage.state(), operatorId, false);
     }
 
     function syncOperators(uint256[] calldata operatorIds) external nonReentrant returns (SyncResult[] memory results) {
         _requireBatch(operatorIds.length);
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
         results = new SyncResult[](operatorIds.length);
+        bool feesCollected;
         for (uint256 i; i < operatorIds.length; ++i) {
-            results[i] = _sync(l, operatorIds[i]);
+            (results[i], feesCollected) = _sync(l, operatorIds[i], feesCollected);
         }
     }
 
@@ -63,7 +67,8 @@ contract OperatorFacet is IOperators, RouterModifiers {
         _validateReceiver(receiver);
         LibRouterStorage.Layout storage l = LibRouterStorage.state();
         RewardBook storage book = LibRewards.registeredBook(l, asset);
-        if (!_syncOwned(l, operatorId)) return 0;
+        (bool claimable,) = _syncOwned(l, operatorId, false);
+        if (!claimable) return 0;
 
         amount = _take(l, operatorId, asset, book, receiver);
         if (amount == 0) revert NoRewards();
@@ -89,9 +94,12 @@ contract OperatorFacet is IOperators, RouterModifiers {
         }
 
         amounts = new uint256[](assetCount);
+        bool feesCollected;
         for (uint256 i; i < operatorIds.length; ++i) {
             uint256 operatorId = operatorIds[i];
-            if (!_syncOwned(l, operatorId)) continue;
+            bool claimable;
+            (claimable, feesCollected) = _syncOwned(l, operatorId, feesCollected);
+            if (!claimable) continue;
             for (uint256 j; j < assetCount; ++j) {
                 address asset = assets[j];
                 amounts[j] += _take(l, operatorId, asset, l.books[asset], receiver);
@@ -117,10 +125,8 @@ contract OperatorFacet is IOperators, RouterModifiers {
         private
         returns (uint64 nonce, uint16 weight)
     {
-        bool ok;
         uint64 lastTransferAt;
-        (ok, nonce, lastTransferAt) = LibRegistration.readTransferState(l, operatorId);
-        if (!ok) revert TransferTrackingUnavailable();
+        (nonce, lastTransferAt) = LibRegistration.transferState(l, operatorId);
 
         address owner = LibRegistration.readOwner(l, operatorId);
         if (msg.sender != owner) revert NotOperatorOwner(operatorId, msg.sender, owner);
@@ -145,29 +151,40 @@ contract OperatorFacet is IOperators, RouterModifiers {
         LibRegistration.register(l, operatorId, msg.sender, nonce, weight);
     }
 
-    function _sync(LibRouterStorage.Layout storage l, uint256 operatorId) private returns (SyncResult) {
+    /// @dev An upgrade collects Genesis fees first, so the new Weight never shares in fees that accrued before it.
+    /// Nothing reaches the router's fee attribution between two upgrades in one call, so a batch collects at most
+    /// once: `feesCollected` carries that across the batch.
+    function _sync(LibRouterStorage.Layout storage l, uint256 operatorId, bool feesCollected)
+        private
+        returns (SyncResult, bool)
+    {
         Registration memory registration = l.registrations[operatorId];
         (RegistrationStatus current, uint16 liveMultiplierBps) = LibRegistration.status(l, operatorId, registration);
-        if (current == RegistrationStatus.None) return SyncResult.NotRegistered;
+        if (current == RegistrationStatus.None) return (SyncResult.NotRegistered, feesCollected);
         if (current == RegistrationStatus.Stale) {
             LibRegistration.forfeit(l, operatorId, registration);
-            return SyncResult.Forfeited;
+            return (SyncResult.Forfeited, feesCollected);
         }
         if (liveMultiplierBps > registration.weight) {
+            if (!feesCollected) LibGenesisFees.collect(l);
             LibRegistration.upgrade(l, operatorId, liveMultiplierBps);
-            return SyncResult.Upgraded;
+            return (SyncResult.Upgraded, true);
         }
-        return SyncResult.Unchanged;
+        return (SyncResult.Unchanged, feesCollected);
     }
 
     /// @return claimable True when the registration is valid and owned by the caller; false when it was forfeited.
-    function _syncOwned(LibRouterStorage.Layout storage l, uint256 operatorId) private returns (bool claimable) {
-        SyncResult result = _sync(l, operatorId);
+    function _syncOwned(LibRouterStorage.Layout storage l, uint256 operatorId, bool feesCollected)
+        private
+        returns (bool claimable, bool)
+    {
+        SyncResult result;
+        (result, feesCollected) = _sync(l, operatorId, feesCollected);
         if (result == SyncResult.NotRegistered) revert NotRegistered(operatorId);
-        if (result == SyncResult.Forfeited) return false;
+        if (result == SyncResult.Forfeited) return (false, feesCollected);
         address owner = l.registrations[operatorId].owner;
         if (msg.sender != owner) revert NotOperatorOwner(operatorId, msg.sender, owner);
-        return true;
+        return (true, feesCollected);
     }
 
     function _take(

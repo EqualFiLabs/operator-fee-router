@@ -2,12 +2,12 @@
 pragma solidity 0.8.38;
 
 import {IRouterErrors} from "../../src/diamond/interfaces/IRouterErrors.sol";
-import {LibRegistration} from "../../src/diamond/libraries/LibRegistration.sol";
 import {RegistrationStatus, SyncResult} from "../../src/diamond/shared/RouterTypes.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
 import {RouterFixture} from "./Fixture.sol";
-import {MockStaticsDiamond} from "./mocks/MockStaticsSystem.sol";
 
+/// @dev The only degraded state left: the registry's owner moves the consumer role away from the router, so its
+/// nonces stop.
 contract DegradedTrackingTest is RouterFixture {
     MockERC20 internal token;
 
@@ -21,73 +21,8 @@ contract DegradedTrackingTest is RouterFixture {
         _mature();
     }
 
-    function test_ViewRevertStopsRegistrationButNotClaims() public {
-        statics.setMode(MockStaticsDiamond.Mode.Revert);
-        _assertDegraded();
-    }
-
-    function test_MalformedViewIsTreatedAsUnavailable() public {
-        statics.setMode(MockStaticsDiamond.Mode.Malformed);
-        _assertDegraded();
-    }
-
-    function test_GasExhaustingViewIsTreatedAsUnavailable() public {
-        statics.setMode(MockStaticsDiamond.Mode.BurnGas);
-        _assertDegraded();
-    }
-
-    function test_OversizedViewIsTreatedAsUnavailable() public {
-        statics.setMode(MockStaticsDiamond.Mode.Oversized);
-        _assertDegraded();
-    }
-
-    /// @dev The router checks the response size without copying it, so an oversized response costs no more than the
-    /// view's own capped gas. Copying it would add about 70k on top.
-    function test_OversizedViewCostsNoMoreThanTheGasCap() public {
-        uint256 before = gasleft();
-        router.registrationStatus(1);
-        uint256 normal = before - gasleft();
-
-        statics.setMode(MockStaticsDiamond.Mode.Oversized);
-        before = gasleft();
-        router.registrationStatus(1);
-        uint256 oversized = before - gasleft();
-        assertLt(oversized, normal + LibRegistration.STATICS_VIEW_GAS);
-    }
-
-    function test_ConsumerSwitchStopsRegistrationButNotClaims() public {
+    function test_ConsumerMovedStopsRegistrationButNotClaims() public {
         registry.setActiveConsumer(address(0));
-        assertFalse(router.transferTrackingAvailable());
-        assertEq(router.eligibleAt(3), 0);
-        vm.expectRevert(IRouterErrors.TransferTrackingUnavailable.selector);
-        _register(3, carol);
-        assertEq(_claim(1, token, alice), 50 ether);
-
-        // Nonces freeze while Statics is not notified; owner changes are still caught.
-        collection.transfer(2, carol);
-        assertEq(uint8(router.syncOperator(2)), uint8(SyncResult.Forfeited));
-    }
-
-    function test_RegistrationResumesWhenTrackingReturns() public {
-        statics.setMode(MockStaticsDiamond.Mode.Revert);
-        vm.expectRevert(IRouterErrors.TransferTrackingUnavailable.selector);
-        _register(3, carol);
-        statics.setMode(MockStaticsDiamond.Mode.Normal);
-        assertTrue(router.transferTrackingAvailable());
-        _register(3, carol);
-    }
-
-    function test_NonceResetMakesEveryRegistrationStaleWithoutLosingValue() public {
-        statics.setNonce(1, 0);
-        statics.setNonce(2, 0);
-        router.syncOperators(_ids(1, 2));
-        assertEq(router.totalEffectiveWeight(), 0);
-        (uint256 held,) = router.heldForfeiture(address(token));
-        assertEq(held, 100 ether);
-        assertEq(router.rewardBook(address(token)).liability, 100 ether);
-    }
-
-    function _assertDegraded() private {
         assertFalse(router.transferTrackingAvailable());
         assertEq(router.eligibleAt(3), 0);
         vm.expectRevert(IRouterErrors.TransferTrackingUnavailable.selector);
@@ -96,9 +31,43 @@ contract DegradedTrackingTest is RouterFixture {
         assertEq(uint8(router.registrationStatus(1)), uint8(RegistrationStatus.Valid));
         assertEq(_claim(1, token, alice), 50 ether);
 
+        // Nonces freeze while the router is not notified; owner changes are still caught.
         collection.transfer(2, carol);
         assertEq(uint8(router.syncOperator(2)), uint8(SyncResult.Forfeited));
         _deposit(token, 10 ether);
         assertEq(_claim(1, token, alice), 60 ether);
+    }
+
+    function test_RoundTripWhileConsumerMovedDetectedThroughActivationReset() public {
+        registry.activate(3, 2);
+        _register(3, carol);
+        registry.setActiveConsumer(address(0));
+        collection.transfer(3, outsider);
+        collection.transfer(3, carol);
+        assertEq(uint8(router.registrationStatus(3)), uint8(RegistrationStatus.Stale));
+    }
+
+    function test_RoundTripWhileConsumerMovedWithoutActivationIsNotDetected() public {
+        registry.setActiveConsumer(address(0));
+        collection.transfer(1, carol);
+        collection.transfer(1, alice);
+        // Documented limitation: with no nonce and no tier to reset, only the owner check remains.
+        assertEq(uint8(router.registrationStatus(1)), uint8(RegistrationStatus.Valid));
+    }
+
+    function test_RegistrationResumesAfterTheRouterIsConsumerAgain() public {
+        registry.setActiveConsumer(address(0));
+        vm.expectRevert(IRouterErrors.TransferTrackingUnavailable.selector);
+        _register(3, carol);
+
+        // Re-accepting restarts tracking, so every Operator matures again from that point.
+        _acceptConsumer();
+        assertEq(router.eligibleAt(3), uint64(block.timestamp) + MATURITY);
+        vm.expectRevert(
+            abi.encodeWithSelector(IRouterErrors.OperatorNotMature.selector, 3, uint64(block.timestamp) + MATURITY)
+        );
+        _register(3, carol);
+        _mature();
+        _register(3, carol);
     }
 }

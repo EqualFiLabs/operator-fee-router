@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.38;
 
-import {OperatorAssetState, Registration, RewardBook} from "../shared/RouterTypes.sol";
+import {OperatorAssetState, Registration, RewardBook, TransferState} from "../shared/RouterTypes.sol";
 
 /// @notice ERC-7201 namespaced router state shared by every facet.
 library LibRouterStorage {
@@ -13,7 +13,7 @@ library LibRouterStorage {
         address operatorCollection;
         address activationRegistry;
         address operatorVault;
-        address staticsDiamond;
+        address feeReceiver;
         uint64 maturityDelay;
         bool initialized;
         uint256 reentrancyStatus;
@@ -24,6 +24,13 @@ library LibRouterStorage {
         mapping(address asset => uint256 amount) expired;
         mapping(uint256 operatorId => Registration registration) registrations;
         mapping(uint256 operatorId => mapping(address asset => OperatorAssetState state)) operatorAssets;
+        // Genesis roles: activation consumer, fee distributor and recovery distributor.
+        address treasury;
+        uint16 genesisRewardShareBps;
+        uint64 trackingStartedAt;
+        address statics;
+        address numeraire;
+        mapping(uint256 operatorId => TransferState state) transfers;
         // Append-only below this line.
     }
 

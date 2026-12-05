@@ -4,6 +4,8 @@ pragma solidity 0.8.38;
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {IDiamondCut} from "../interfaces/IDiamondCut.sol";
 import {IDiamondLoupe} from "../interfaces/IDiamondLoupe.sol";
+import {IGenesisRecoveryDistributor} from "../interfaces/IGenesisExternal.sol";
+import {IGenesisRoles} from "../interfaces/IGenesisRoles.sol";
 import {IOperators} from "../interfaces/IOperators.sol";
 import {IRewardAssets} from "../interfaces/IRewardAssets.sol";
 import {IRewardDeposits} from "../interfaces/IRewardDeposits.sol";
@@ -76,6 +78,28 @@ library RouterSelectors {
         s[5] = IOperators.claimOperatorRewardsBatch.selector;
     }
 
+    function genesis() internal pure returns (bytes4[] memory s) {
+        s = new bytes4[](18);
+        s[0] = IGenesisRoles.onGenesisTransition.selector;
+        s[1] = IGenesisRoles.acceptGenesisConsumerRole.selector;
+        s[2] = IGenesisRoles.genesisTransferState.selector;
+        s[3] = IGenesisRoles.genesisTransferTrackingStartedAt.selector;
+        s[4] = IGenesisRoles.acceptGenesisDistributorRole.selector;
+        s[5] = IGenesisRoles.harvestGenesisFees.selector;
+        s[6] = IGenesisRoles.setGenesisRewardShareBps.selector;
+        s[7] = IGenesisRoles.setGenesisTreasury.selector;
+        s[8] = IGenesisRoles.genesisRewardShareBps.selector;
+        s[9] = IGenesisRoles.genesisTreasury.selector;
+        s[10] = IGenesisRecoveryDistributor.checkpointGenesisRecovery.selector;
+        s[11] = IGenesisRecoveryDistributor.accrueGenesisRecovery.selector;
+        s[12] = IGenesisRecoveryDistributor.migratePendingGenesisRecovery.selector;
+        s[13] = IGenesisRecoveryDistributor.acceptPendingGenesisRecovery.selector;
+        s[14] = IGenesisRecoveryDistributor.genesisRecoveryVault.selector;
+        s[15] = IGenesisRecoveryDistributor.genesisRecoveryAsset.selector;
+        s[16] = IGenesisRecoveryDistributor.genesisRecoveryReady.selector;
+        s[17] = IGenesisRecoveryDistributor.pendingGenesisRecovery.selector;
+    }
+
     function views() internal pure returns (bytes4[] memory s) {
         s = new bytes4[](21);
         s[0] = IRouterViews.registrationOf.selector;
@@ -88,7 +112,7 @@ library RouterSelectors {
         s[7] = IRouterViews.operatorCollection.selector;
         s[8] = IRouterViews.activationRegistry.selector;
         s[9] = IRouterViews.operatorVault.selector;
-        s[10] = IRouterViews.staticsDiamond.selector;
+        s[10] = IRouterViews.feeReceiver.selector;
         s[11] = IRouterViews.RAY.selector;
         s[12] = IRouterViews.COLLECTION_SIZE.selector;
         s[13] = IRouterViews.MAX_REWARD_ASSETS.selector;

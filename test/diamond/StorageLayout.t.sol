@@ -19,7 +19,7 @@ contract StorageLayoutTest is RouterFixture {
         assertEq(_addressAt(base, 2), address(vault));
 
         uint256 packed = uint256(vm.load(address(router), _offset(base, 3)));
-        assertEq(address(uint160(packed)), address(statics));
+        assertEq(address(uint160(packed)), address(feeReceiver));
         assertEq(uint64(packed >> 160), 6 hours);
         assertEq(uint8(packed >> 224), 1, "initialized flag");
 
@@ -35,6 +35,25 @@ contract StorageLayoutTest is RouterFixture {
         assertEq(address(uint160(registration)), alice);
         assertEq(uint64(registration >> 160), 1, "nonce");
         assertEq(uint16(registration >> 224), 10_000, "weight");
+    }
+
+    function test_GenesisFieldOffsets() public {
+        bytes32 base = LibRouterStorage.ROUTER_STORAGE_SLOT;
+        uint256 packed = uint256(vm.load(address(router), _offset(base, 12)));
+        assertEq(address(uint160(packed)), treasury);
+        assertEq(uint16(packed >> 160), SHARE_BPS, "share");
+        uint64 trackingStartedAt = router.genesisTransferTrackingStartedAt();
+        assertGt(trackingStartedAt, 0);
+        assertEq(uint64(packed >> 176), trackingStartedAt, "tracking start");
+        assertEq(_addressAt(base, 13), address(staticsToken));
+        assertEq(_addressAt(base, 14), address(numeraireToken));
+
+        vm.warp(block.timestamp + 1 days);
+        _give(7, alice);
+        bytes32 transferSlot = keccak256(abi.encode(uint256(7), uint256(_offset(base, 15))));
+        uint256 record = uint256(vm.load(address(router), transferSlot));
+        assertEq(uint64(record), 1, "nonce");
+        assertEq(uint64(record >> 64), block.timestamp, "last transfer");
     }
 
     function test_DiamondFieldOffsets() public {

@@ -39,7 +39,7 @@ contract DiamondLifecycleTest is RouterFixture {
 
     function test_ConstructorInstallsEveryFacetSelector() public view {
         Facet[] memory installed = router.facets();
-        assertEq(installed.length, 7);
+        assertEq(installed.length, 8);
         _assertSelectors(facets.cut, RouterSelectors.diamondCut());
         _assertSelectors(facets.loupe, RouterSelectors.diamondLoupe());
         _assertSelectors(facets.governance, RouterSelectors.governance());
@@ -47,7 +47,7 @@ contract DiamondLifecycleTest is RouterFixture {
         _assertSelectors(facets.deposits, RouterSelectors.rewardDeposits());
         _assertSelectors(facets.operators, RouterSelectors.operators());
         _assertSelectors(facets.views, RouterSelectors.views());
-        assertEq(router.facetAddresses().length, 7);
+        assertEq(router.facetAddresses().length, 8);
     }
 
     function test_SupportsDiamondInterfaces() public view {
@@ -94,12 +94,12 @@ contract DiamondLifecycleTest is RouterFixture {
         router.diamondCut(_extraCut(replacement, FacetCutAction.Replace), address(0), "");
         assertEq(ExtraFacet(address(router)).extraValue(), 2);
         assertEq(router.facetAddress(EXTRA), replacement);
-        assertEq(router.facetAddresses().length, 8);
+        assertEq(router.facetAddresses().length, 9);
 
         vm.prank(address(authority));
         router.diamondCut(_extraCut(address(0), FacetCutAction.Remove), address(0), "");
         assertEq(router.facetAddress(EXTRA), address(0));
-        assertEq(router.facetAddresses().length, 7);
+        assertEq(router.facetAddresses().length, 8);
     }
 
     function test_CutValidation() public {
@@ -383,7 +383,7 @@ contract SelectorCoverageTest is RouterFixture {
             string.concat(vm.projectRoot(), "/out/IOperatorFeeRouterDiamond.sol/IOperatorFeeRouterDiamond.json")
         );
         string[] memory signatures = vm.parseJsonKeys(artifact, ".methodIdentifiers");
-        assertEq(signatures.length, 61);
+        assertEq(signatures.length, 79);
         uint256 routed;
         for (uint256 i; i < signatures.length; ++i) {
             bytes4 selector = bytes4(keccak256(bytes(signatures[i])));

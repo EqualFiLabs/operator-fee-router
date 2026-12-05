@@ -8,7 +8,12 @@ import {LibRouterStorage} from "../../../src/diamond/libraries/LibRouterStorage.
 import {RegistrationStatus, RewardBook, SyncResult} from "../../../src/diamond/shared/RouterTypes.sol";
 import {MockERC20} from "../../mocks/MockTokens.sol";
 import {RouterFixture} from "../Fixture.sol";
-import {MockActivationRegistry, MockGenesisCollection, MockRoleAuthority} from "../mocks/MockStaticsSystem.sol";
+import {
+    MockActivationRegistry,
+    MockFeeReceiver,
+    MockGenesisCollection,
+    MockRoleAuthority
+} from "../mocks/MockStaticsSystem.sol";
 
 contract RouterHandler is Test {
     uint256 public constant OPERATORS = 6;
@@ -19,9 +24,19 @@ contract RouterHandler is Test {
     MockActivationRegistry internal immutable registry;
     address internal immutable authority;
     address internal immutable vault;
+    MockFeeReceiver internal immutable feeReceiver;
+    address internal immutable treasury;
 
+    /// @dev tokens[0] is STATICS and tokens[1] the numeraire, so Genesis fees and recoveries share the books that
+    /// deposits, forfeitures and claims use.
     MockERC20[ASSETS] internal tokens;
     address[4] internal holders;
+
+    mapping(address asset => uint256 amount) public feesAccrued;
+    mapping(address asset => uint256 amount) public creditedOutsideFees;
+    mapping(address asset => uint256 amount) public treasuryOutsideFees;
+    uint256 public feeCollections;
+    uint256 public recoveries;
 
     mapping(address asset => uint256 indexRay) public lastIndex;
     bool public indexDecreased;
@@ -37,6 +52,8 @@ contract RouterHandler is Test {
         MockActivationRegistry registry_,
         address authority_,
         address vault_,
+        MockFeeReceiver feeReceiver_,
+        address treasury_,
         MockERC20[ASSETS] memory tokens_
     ) {
         router = router_;
@@ -44,6 +61,8 @@ contract RouterHandler is Test {
         registry = registry_;
         authority = authority_;
         vault = vault_;
+        feeReceiver = feeReceiver_;
+        treasury = treasury_;
         tokens = tokens_;
         holders = [makeAddr("holder-a"), makeAddr("holder-b"), makeAddr("holder-c"), vault_];
     }
@@ -93,10 +112,42 @@ contract RouterHandler is Test {
         if (!router.rewardAssetEnabled(address(asset)) || router.totalEffectiveWeight() == 0) return;
         uint256 room = router.MAX_OUTSTANDING_REWARD_UNITS() - router.rewardBook(address(asset)).liability;
         if (room == 0) return;
-        uint256 amount = bound(rawAmount, 1, room < 1e30 ? room : 1e30);
+        // STATICS's supply (1e27) and WETH's are far below the uint96 cap, so the Genesis books stay well under it;
+        // collecting fees into a book at the cap would revert.
+        uint256 limit = assetSeed % ASSETS < 2 ? 1e24 : 1e30;
+        uint256 amount = bound(rawAmount, 1, room < limit ? room : limit);
         asset.mint(address(this), amount);
         asset.approve(address(router), amount);
         router.addRewards(address(asset), amount);
+        creditedOutsideFees[address(asset)] += amount;
+    }
+
+    /// @dev Pool fees waiting in the fee receiver. Registrations and upgrades collect them before adding Weight.
+    function accrueFees(uint96 staticsRaw, uint96 numeraireRaw) external {
+        _step();
+        _accrue(tokens[0], bound(staticsRaw, 0, 1e24));
+        _accrue(tokens[1], bound(numeraireRaw, 0, 1e24));
+    }
+
+    function harvest() external {
+        _step();
+        (uint256 staticsAmount, uint256 numeraireAmount) = router.harvestGenesisFees();
+        if (staticsAmount != 0 || numeraireAmount != 0) ++feeCollections;
+    }
+
+    /// @dev The vault's sequence: send the STATICS, then report it.
+    function recover(uint96 rawAmount) external {
+        _step();
+        MockERC20 statics = tokens[0];
+        uint256 amount = bound(rawAmount, 1, 1e24);
+        statics.mint(address(router), amount);
+        uint256 treasuryBefore = statics.balanceOf(treasury);
+        vm.prank(vault);
+        router.accrueGenesisRecovery(amount);
+        uint256 toTreasury = statics.balanceOf(treasury) - treasuryBefore;
+        treasuryOutsideFees[address(statics)] += toTreasury;
+        creditedOutsideFees[address(statics)] += amount - toTreasury;
+        ++recoveries;
     }
 
     function claim(uint256 idSeed, uint256 assetSeed) external {
@@ -169,19 +220,31 @@ contract RouterHandler is Test {
     function _id(uint256 seed) private pure returns (uint256) {
         return seed % OPERATORS + 1;
     }
+
+    function _accrue(MockERC20 asset, uint256 amount) private {
+        if (amount == 0) return;
+        asset.mint(address(feeReceiver), amount);
+        feeReceiver.accrueFees(address(asset), amount);
+        feesAccrued[address(asset)] += amount;
+    }
 }
 
-/// @dev Properties 1-4, 5, 11-13 and 16 of the design under random lifecycles.
+/// @dev Properties 1-5, 11-13, 16 and 20 of the design under random lifecycles.
 contract RouterInvariantTest is RouterFixture {
     RouterHandler internal handler;
 
     function setUp() public override {
         super.setUp();
-        MockERC20[3] memory tokens;
-        for (uint256 i; i < 3; ++i) {
-            tokens[i] = _newToken();
-        }
-        handler = new RouterHandler(router, collection, registry, address(authority), address(vault), tokens);
+        MockERC20[3] memory tokens = [staticsToken, numeraireToken, _newToken()];
+        vm.startPrank(address(authority));
+        router.registerRewardAsset(address(staticsToken));
+        router.registerRewardAsset(address(numeraireToken));
+        vm.stopPrank();
+        feeReceiver.proposeDistributor(address(router));
+        router.acceptGenesisDistributorRole();
+        handler = new RouterHandler(
+            router, collection, registry, address(authority), address(vault), feeReceiver, treasury, tokens
+        );
         // Seed some ownership so registrations can happen.
         for (uint256 id = 1; id <= 4; ++id) {
             collection.transfer(id, makeAddr(id % 2 == 0 ? "holder-a" : "holder-b"));
@@ -212,6 +275,20 @@ contract RouterInvariantTest is RouterFixture {
         }
     }
 
+    /// @dev Every unit of pool fees is either still in the fee receiver, with the treasury, or credited to Operators,
+    /// and Operators never get more than the Operator share of what was collected.
+    function invariant_GenesisFeesSplitExactly() public view {
+        for (uint256 i; i < 2; ++i) {
+            MockERC20 asset = handler.token(i);
+            uint256 uncollected = asset.balanceOf(address(feeReceiver));
+            uint256 toTreasury = asset.balanceOf(treasury) - handler.treasuryOutsideFees(address(asset));
+            uint256 toOperators =
+                router.rewardBook(address(asset)).totalAdded - handler.creditedOutsideFees(address(asset));
+            assertEq(uncollected + toTreasury + toOperators, handler.feesAccrued(address(asset)), "fee split");
+            assertLe(toOperators * 10_000, (toOperators + toTreasury) * SHARE_BPS, "operator share");
+        }
+    }
+
     function invariant_TotalWeightIsSumOfRegistrations() public view {
         uint256 sum;
         for (uint256 id = 1; id <= handler.OPERATORS(); ++id) {
@@ -223,9 +300,9 @@ contract RouterInvariantTest is RouterFixture {
     /// @dev Deterministic walk over the handler proving the random runs can reach registrations, forfeitures and
     /// paid claims rather than passing vacuously.
     function test_HandlerReachesEveryLifecycleStage() public {
-        for (uint256 i; i < 400; ++i) {
+        for (uint256 i; i < 500; ++i) {
             uint256 seed = uint256(keccak256(abi.encode(i)));
-            uint256 action = seed % 9;
+            uint256 action = seed % 12;
             if (action == 0) handler.transfer(seed >> 8, seed >> 16);
             else if (action == 1) handler.roundTrip(seed >> 8, seed >> 16);
             else if (action == 2) handler.activate(seed >> 8, uint8(seed >> 16));
@@ -233,12 +310,18 @@ contract RouterInvariantTest is RouterFixture {
             else if (action == 5) handler.deposit(seed >> 8, uint96(seed >> 16));
             else if (action == 6) handler.claim(seed >> 8, seed >> 16);
             else if (action == 7) handler.sync(seed >> 8);
+            else if (action == 8) handler.accrueFees(uint96(seed >> 8), uint96(seed >> 112));
+            else if (action == 9) handler.harvest();
+            else if (action == 10) handler.recover(uint96(seed >> 8));
             else handler.wait(uint32(seed >> 8));
         }
         assertGt(handler.registrations(), 0, "registrations");
         assertGt(handler.forfeitures(), 0, "forfeitures");
         assertGt(handler.paidClaims(), 0, "paid claims");
+        assertGt(handler.feeCollections(), 0, "fee collections");
+        assertGt(handler.recoveries(), 0, "recoveries");
         invariant_SolvencyAndConservation();
+        invariant_GenesisFeesSplitExactly();
         invariant_NoOverCredit();
         invariant_TotalWeightIsSumOfRegistrations();
         invariant_MonotoneIndexesAndNoStalePayout();

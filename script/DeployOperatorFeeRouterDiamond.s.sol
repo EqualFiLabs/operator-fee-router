@@ -5,6 +5,7 @@ import {Script} from "forge-std/Script.sol";
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
 import {DiamondCutFacet} from "../src/diamond/facets/DiamondCutFacet.sol";
 import {DiamondLoupeFacet} from "../src/diamond/facets/DiamondLoupeFacet.sol";
+import {GenesisFacet} from "../src/diamond/facets/GenesisFacet.sol";
 import {GovernanceFacet} from "../src/diamond/facets/GovernanceFacet.sol";
 import {OperatorFacet} from "../src/diamond/facets/OperatorFacet.sol";
 import {RewardAssetFacet} from "../src/diamond/facets/RewardAssetFacet.sol";
@@ -24,6 +25,11 @@ contract DeployOperatorFeeRouterDiamond is Script {
     address internal constant OPERATOR_COLLECTION = 0xad5E9F96A91D1A6F550580b157af2068A0e8F0BE;
     address internal constant ACTIVATION_REGISTRY = 0xfC62e99CaE93878f83801f3d6Bb4f1762E720B30;
     address internal constant OPERATOR_VAULT = 0x8AAAF9a22f439589987B8f1e69d79ca4f648C297;
+    /// @dev The deployed Statics fee receiver and Genesis treasury; see the Statics Genesis deployment manifest.
+    address internal constant FEE_RECEIVER = 0x4aa7237527A120c5aFD8Eb89718b57DaB3EDb6cc;
+    address internal constant TREASURY = 0x0Ce4140f3Ab03024623a75F248D467912C7E1725;
+    /// @dev The launch distributor's live Operator share of fee-receiver revenue.
+    uint16 internal constant GENESIS_REWARD_SHARE_BPS = 4_000;
     /// @dev The 24-hour router timelock deployed with V1; see deployments/4663/operator-fee-router.json.
     address internal constant ROUTER_TIMELOCK = 0x94829084Fca41ECE4648D328caEfc813a4Bc8A5b;
     bytes32 internal constant ROUTER_TIMELOCK_CODEHASH =
@@ -34,14 +40,16 @@ contract DeployOperatorFeeRouterDiamond is Script {
         address operatorCollection;
         address activationRegistry;
         address operatorVault;
-        address staticsDiamond;
+        address feeReceiver;
+        address treasury;
+        uint16 genesisRewardShareBps;
         address authority;
     }
 
     struct Deployment {
         IOperatorFeeRouterDiamond diamond;
         address init;
-        address[7] facets;
+        address[8] facets;
     }
 
     error WrongChain(uint256 actual);
@@ -49,14 +57,15 @@ contract DeployOperatorFeeRouterDiamond is Script {
     error UnexpectedAuthority(address authority, bytes32 codehash, uint256 delay);
     error DeploymentMismatch(string check);
 
-    string[7] internal facetNames = [
+    string[8] internal facetNames = [
         "DiamondCutFacet",
         "DiamondLoupeFacet",
         "GovernanceFacet",
         "RewardAssetFacet",
         "RewardDepositFacet",
         "OperatorFacet",
-        "RouterViewFacet"
+        "RouterViewFacet",
+        "GenesisFacet"
     ];
 
     function run() external returns (Deployment memory deployment) {
@@ -80,9 +89,15 @@ contract DeployOperatorFeeRouterDiamond is Script {
     }
 
     function _dependencies() internal view virtual returns (Dependencies memory) {
-        address staticsDiamond = vm.envAddress("STATICS_DIAMOND");
-        if (staticsDiamond == address(0)) revert ZeroAddress();
-        return Dependencies(OPERATOR_COLLECTION, ACTIVATION_REGISTRY, OPERATOR_VAULT, staticsDiamond, ROUTER_TIMELOCK);
+        return Dependencies(
+            OPERATOR_COLLECTION,
+            ACTIVATION_REGISTRY,
+            OPERATOR_VAULT,
+            FEE_RECEIVER,
+            TREASURY,
+            GENESIS_REWARD_SHARE_BPS,
+            ROUTER_TIMELOCK
+        );
     }
 
     function _checkAuthority(address authority) internal view virtual {
@@ -100,6 +115,7 @@ contract DeployOperatorFeeRouterDiamond is Script {
         deployment.facets[4] = address(new RewardDepositFacet());
         deployment.facets[5] = address(new OperatorFacet());
         deployment.facets[6] = address(new RouterViewFacet());
+        deployment.facets[7] = address(new GenesisFacet());
         deployment.init = address(new OperatorFeeRouterInit());
         deployment.diamond = IOperatorFeeRouterDiamond(
             address(
@@ -110,15 +126,15 @@ contract DeployOperatorFeeRouterDiamond is Script {
         );
     }
 
-    function cuts(address[7] memory facets) public pure returns (FacetCut[] memory result) {
-        bytes4[][7] memory selectors = facetSelectors();
-        result = new FacetCut[](7);
-        for (uint256 i; i < 7; ++i) {
+    function cuts(address[8] memory facets) public pure returns (FacetCut[] memory result) {
+        bytes4[][8] memory selectors = facetSelectors();
+        result = new FacetCut[](8);
+        for (uint256 i; i < 8; ++i) {
             result[i] = FacetCut(facets[i], FacetCutAction.Add, selectors[i]);
         }
     }
 
-    function facetSelectors() public pure returns (bytes4[][7] memory selectors) {
+    function facetSelectors() public pure returns (bytes4[][8] memory selectors) {
         selectors[0] = RouterSelectors.diamondCut();
         selectors[1] = RouterSelectors.diamondLoupe();
         selectors[2] = RouterSelectors.governance();
@@ -126,6 +142,7 @@ contract DeployOperatorFeeRouterDiamond is Script {
         selectors[4] = RouterSelectors.rewardDeposits();
         selectors[5] = RouterSelectors.operators();
         selectors[6] = RouterSelectors.views();
+        selectors[7] = RouterSelectors.genesis();
     }
 
     function initCalldata(Dependencies memory dependencies) public pure returns (bytes memory) {
@@ -133,9 +150,9 @@ contract DeployOperatorFeeRouterDiamond is Script {
             OperatorFeeRouterInit.initialize,
             (OperatorFeeRouterInit.InitParams(
                     dependencies.operatorCollection,
-                    dependencies.activationRegistry,
-                    dependencies.operatorVault,
-                    dependencies.staticsDiamond
+                    dependencies.feeReceiver,
+                    dependencies.treasury,
+                    dependencies.genesisRewardShareBps
                 ))
         );
     }
@@ -143,9 +160,9 @@ contract DeployOperatorFeeRouterDiamond is Script {
     /// @dev Reads the deployment back through the Diamond before any evidence is written.
     function _verify(Deployment memory deployment, Dependencies memory dependencies) internal view {
         IOperatorFeeRouterDiamond diamond = deployment.diamond;
-        bytes4[][7] memory selectors = facetSelectors();
-        if (diamond.facetAddresses().length != 7) revert DeploymentMismatch("facet count");
-        for (uint256 i; i < 7; ++i) {
+        bytes4[][8] memory selectors = facetSelectors();
+        if (diamond.facetAddresses().length != 8) revert DeploymentMismatch("facet count");
+        for (uint256 i; i < 8; ++i) {
             bytes4[] memory installed = diamond.facetFunctionSelectors(deployment.facets[i]);
             if (keccak256(abi.encode(installed)) != keccak256(abi.encode(selectors[i]))) {
                 revert DeploymentMismatch(facetNames[i]);
@@ -158,17 +175,18 @@ contract DeployOperatorFeeRouterDiamond is Script {
         if (diamond.operatorCollection() != dependencies.operatorCollection) revert DeploymentMismatch("collection");
         if (diamond.activationRegistry() != dependencies.activationRegistry) revert DeploymentMismatch("registry");
         if (diamond.operatorVault() != dependencies.operatorVault) revert DeploymentMismatch("vault");
-        if (diamond.staticsDiamond() != dependencies.staticsDiamond) revert DeploymentMismatch("statics");
+        if (diamond.feeReceiver() != dependencies.feeReceiver) revert DeploymentMismatch("fee receiver");
+        if (diamond.genesisTreasury() != dependencies.treasury) revert DeploymentMismatch("treasury");
+        if (diamond.genesisRewardShareBps() != dependencies.genesisRewardShareBps) revert DeploymentMismatch("share");
         if (diamond.rewardAssetCount() != 0 || diamond.totalEffectiveWeight() != 0) revert DeploymentMismatch("empty");
-        // Without live tracking no Operator can register, and without weight every deposit reverts.
-        if (!diamond.transferTrackingAvailable()) revert DeploymentMismatch("transfer tracking");
+        // Tracking starts only when the registry's consumer handoff completes.
     }
 
     function _writeCandidate(Deployment memory deployment, Dependencies memory dependencies) internal virtual {
         string memory root = "operatorFeeRouterDiamond";
-        bytes4[][7] memory selectors = facetSelectors();
+        bytes4[][8] memory selectors = facetSelectors();
         string memory facetsJson;
-        for (uint256 i; i < 7; ++i) {
+        for (uint256 i; i < 8; ++i) {
             string memory key = facetNames[i];
             vm.serializeAddress(key, "address", deployment.facets[i]);
             vm.serializeBytes32(key, "codehash", deployment.facets[i].codehash);
@@ -184,7 +202,9 @@ contract DeployOperatorFeeRouterDiamond is Script {
         vm.serializeAddress(root, "operatorCollection", dependencies.operatorCollection);
         vm.serializeAddress(root, "activationRegistry", dependencies.activationRegistry);
         vm.serializeAddress(root, "operatorVault", dependencies.operatorVault);
-        vm.serializeAddress(root, "staticsDiamond", dependencies.staticsDiamond);
+        vm.serializeAddress(root, "feeReceiver", dependencies.feeReceiver);
+        vm.serializeAddress(root, "treasury", dependencies.treasury);
+        vm.serializeUint(root, "genesisRewardShareBps", dependencies.genesisRewardShareBps);
         string memory json = vm.serializeString(root, "facets", facetsJson);
         vm.writeJson(
             json, string.concat(vm.projectRoot(), "/deployments/4663/operator-fee-router-diamond.candidate.json")
