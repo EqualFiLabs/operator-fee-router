@@ -35,6 +35,10 @@ case "$TARGET" in
   settlement)
     run_config SettlementMath
     ;;
+  diamond)
+    run_config RouterDiamondMath
+    run_config RouterDiamondAccounting
+    ;;
   all)
     run_config IndexMath
     run_config SettlementMath
@@ -42,6 +46,8 @@ case "$TARGET" in
     run_config OperatorFeeRouterConservation
     run_config OperatorFeeRouterSync
     run_config OperatorFeeRouterEconomic
+    run_config RouterDiamondMath
+    run_config RouterDiamondAccounting
     ;;
   *)
     printf 'unknown Certora target: %s\n' "$TARGET" >&2

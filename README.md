@@ -2,16 +2,19 @@
 
 Standalone, multiplier-weighted ERC-20 reward routing for Statics Operator NFTs.
 
-The router is intentionally independent from the Statics Diamond. It reads current ownership and activation state from
-the canonical Operator contracts, maintains its own lazy-synchronized accounting, and never participates in Operator
-transfer or activation callbacks.
+## Router Diamond (successor)
 
-See [the architecture document](docs/architecture.md) for the trust boundary, synchronization rules, forfeiture
-accounting, and integration interface.
+The Operator Fee Router Diamond pays only Operators whose current owner has registered them. It checks each
+registration lazily against the Statics transfer nonce, the owner and the activation multiplier, and forfeits stale
+registrations to the remaining registered weight. It is an EIP-2535 Diamond that governance can finalize permanently,
+and Statics never calls it during a transfer.
 
-Deployment evidence is indexed by network under [`deployments/`](deployments/). The disposable Robinhood Testnet
-Router used by the Statics Lottery is documented separately in
-[`docs/robinhood-testnet.md`](docs/robinhood-testnet.md); it does not replace the production timelock model below.
+- [Architecture](docs/diamond-architecture.md)
+- [Deployment runbook](docs/diamond-deployment.md)
+- Specification: [requirements](requirements.md), [design](design.md), [tasks](tasks.md)
+
+Sources live under `src/diamond/` and tests under `test/diamond/`. Bonanza and Rooms keep the same contributor
+interface. The rest of this document describes the deployed V1 router.
 
 ## Development
 
@@ -23,7 +26,20 @@ forge test
 
 Solidity is pinned to 0.8.38 with the Cancun EVM target.
 
-## Reward integration
+## V1 router
+
+The router is intentionally independent from the Statics Diamond. It reads current ownership and activation state from
+the canonical Operator contracts, maintains its own lazy-synchronized accounting, and never participates in Operator
+transfer or activation callbacks.
+
+See [the architecture document](docs/architecture.md) for the trust boundary, synchronization rules, forfeiture
+accounting, and integration interface.
+
+Deployment evidence is indexed by network under [`deployments/`](deployments/). The disposable Robinhood Testnet
+Router used by the Statics Lottery is documented separately in
+[`docs/robinhood-testnet.md`](docs/robinhood-testnet.md); it does not replace the production timelock model below.
+
+### Reward integration
 
 After a proposer of the dedicated router timelock registers an ERC-20 asset directly, contributors need no allowlist:
 
@@ -38,7 +54,7 @@ transfer fees, rebases, pauses, or blocklists. Each asset is capped at
 `type(uint96).max` outstanding base units to keep the cumulative RAY index far from the `uint256` arithmetic boundary.
 Wrap native revenue before adding it.
 
-## Reward asset lifecycle
+### Reward asset lifecycle
 
 The governance Safe uses its existing timelock proposer role to register assets and toggle deposits directly. The
 timelock itself can also perform these actions. Timelocked proposer grants and revocations also grant and revoke
@@ -62,7 +78,7 @@ Deregistration moves no tokens. The remaining balance becomes surplus, recoverab
 `recoverSurplus` operation. Recovery retains the existing scheduling and batching rules, with no new post-deregistration
 lock. Historical raw accounting records remain readable but are no longer claimable.
 
-## Robinhood deployment
+### Robinhood deployment
 
 Deployment is deliberately split from bootstrap. Use an encrypted Foundry account whose public address matches
 `OPERATOR_ROUTER_DEPLOYER`. Foundry handles signing through `--account`; the scripts read only the public address.
@@ -119,9 +135,9 @@ because EVM `block.number` is not the Robinhood L2 inclusion height.
 Verify each deployed contract through Robinhood Blockscout using `forge verify-contract` with `--chain-id 4663`,
 `--verifier blockscout`, and `--verifier-url https://robinhoodchain.blockscout.com/api/`.
 
-## Validation
+### Validation
 
-Foundry provides unit, fuzz, invariant, gas, and pinned-fork suites. GitHub Actions runs all 32 timelock, synchronization and lifecycle Halmos
+Foundry provides unit, fuzz, invariant, gas, and pinned-fork suites. GitHub Actions runs all 46 timelock, synchronization, lifecycle and Router Diamond Halmos
 properties through the guarded runner, rejecting incomplete proofs. The [central formal verification summary](docs/formal-verification-results.md) documents the verification
 commands, proof coverage, model bounds, and recorded outcomes for Halmos and Certora. Generated proof outputs stay
 outside version control.

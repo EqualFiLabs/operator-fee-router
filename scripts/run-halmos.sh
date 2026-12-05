@@ -5,11 +5,13 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 LOG_DIR="${FORMAL_LOG_DIR:-$ROOT/.formal-results/$(git rev-parse --short HEAD)-$(date -u +%Y%m%dT%H%M%SZ)}"
 mkdir -p "$LOG_DIR"
-for contract in OperatorFeeRouterTimelockHalmosTest OperatorSyncHalmosTest RouterLifecycleHalmosTest; do
+for contract in OperatorFeeRouterTimelockHalmosTest OperatorSyncHalmosTest RouterLifecycleHalmosTest \
+  RouterDiamondHalmosTest; do
   case "$contract" in
     OperatorFeeRouterTimelockHalmosTest) expected=5 ;;
     OperatorSyncHalmosTest) expected=4 ;;
     RouterLifecycleHalmosTest) expected=23 ;;
+    RouterDiamondHalmosTest) expected=14 ;;
   esac
   log="$LOG_DIR/$contract.log"
   halmos --contract "$contract" --loop 4 --solver-timeout-assertion 2m --panic-error-codes '*' 2>&1 | tee "$log"

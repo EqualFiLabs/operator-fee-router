@@ -8,8 +8,9 @@ solc = "0.8.38"
 evm_version = "cancun"
 optimizer = true
 optimizer_runs = 200
-bytecode_hash = "none"
-fs_permissions = [{ access = "read-write", path = "./deployments" }]
+bytecode_hash = "ipfs"
+cbor_metadata = true
+fs_permissions = [{ access = "read-write", path = "./deployments" }, { access = "read", path = "./out" }]
 
 [fmt]
 line_length = 120
