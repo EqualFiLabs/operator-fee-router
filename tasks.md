@@ -302,33 +302,33 @@ Each top-level group is one or two commits.
       storage fields pinned.
     - _Requirements: 3.3, 20.5, 20.7, 21.4–21.7_
 
-- [ ] 18. Upgrade rehearsal
-  - [ ] 18.1 A fork check that applies a proposed cut and then runs an Operator transfer, a registration and a claim,
+- [x] 18. Upgrade rehearsal
+  - [x] 18.1 A fork check that applies a proposed cut and then runs an Operator transfer, a registration and a claim,
     run before every cut executes. Built with the adversarial fork suite as task 20.6.
     - _Requirements: 19.8_
 
 - [x] 19. Checkpoint: all tests, formal runs and CI pass on the Genesis roles, and formal results are summarized.
 
-- [ ] 20. Adversarial fork rehearsal (`scripts/diamond-rehearsal/`, new)
-  - [ ] 20.1 Runtime
+- [x] 20. Adversarial fork rehearsal (`scripts/diamond-rehearsal/`, new)
+  - [x] 20.1 Runtime
     - Details: upstream preflight; tracked-source export into the run directory with the commit, dirty state and tree
       hash recorded; build and metadata check there; detached Anvil supervisor with redacted output; per-write
       endpoint, client, chain, anchor and ownership-marker guards; actors derived per run and checked for inherited
       code; mined expected failures with exact selectors and unchanged books; recorded calls for failures only a
       deployed Genesis contract could cause; Anvil snapshots for isolated scenarios; owner-only evidence.
     - _Requirements: 23.1, 23.3, 23.4, 23.9_
-  - [ ] 20.2 Real deployment
+  - [x] 20.2 Real deployment
     - Details: deploy through `DeployOperatorFeeRouterDiamond.s.sol` against the fork, adopt its transactions as
       evidence, write the final record with the finalizer, compare every runtime code with the build, and show that
       the finalizer rejects a tampered candidate and that the pre-finalize check fails before the handoff and passes
       after it.
     - _Requirements: 19.6, 19.7, 23.2_
-  - [ ] 20.3 Probe and fixtures (`test/rehearsal/DiamondRehearsal.sol`, new)
+  - [x] 20.3 Probe and fixtures (`test/rehearsal/DiamondRehearsal.sol`, new)
     - Details: a probe that sums Weights, registrations, stale registrations and pending rewards across all Operators
       and finds free Operators; a stand-in consumer, a successor distributor, an extra facet and a facet whose
       transfer callback reverts.
     - _Requirements: 23.5, 23.6_
-  - [ ] 20.4 Scenarios
+  - [x] 20.4 Scenarios
     - Details: before the handoff; the Genesis Handoff; registration and maturity abuse; transfers, late purchases,
       round trips, vault returns and activation upgrades; pool fees from real swaps, late registration, share and
       Treasury changes through the timelock; a real credit default; hostile tokens, donations, surplus recovery,
@@ -336,20 +336,20 @@ Each top-level group is one or two commits.
       moving away with and without registered Operators; cuts and the upgrade check; authority handover,
       Finalization and renouncing. The invariant audit after every successful state change.
     - _Requirements: 23.4, 23.5, 23.6_
-  - [ ] 20.5 Seeded sequence, coverage and offline check
+  - [x] 20.5 Seeded sequence, coverage and offline check
     - Details: at least 160 seeded steps over deposits, claims, sales, round trips, syncs, registrations, swaps and
       fee collections, time, donations and unauthorized calls, audited after each; selector coverage from the loupe;
       `verify.py` rejecting incomplete, diagnostic, mismatched or wrongly credited evidence.
     - _Requirements: 23.7, 23.8, 23.9_
-  - [ ] 20.6 Upgrade check
+  - [x] 20.6 Upgrade check
     - Details: `rehearse.py upgrade CUT_JSON [--manifest FINAL_RECORD]` executes the cut through the timelock and runs
       the post-cut check; the upgrade scenario shows it passing for a reviewed facet copy and failing for a cut that
       breaks the transfer callback. Closes task 18.1.
     - _Requirements: 19.8, 23.10_
-  - [ ] 20.7 Unit tests and CI
+  - [x] 20.7 Unit tests and CI
     - Details: guard, redaction, cut-reader and offline-checker tests run with the existing Python tests in CI.
     - _Requirements: 23.1, 23.9, 23.10_
-  - [ ] 20.8 Docs
+  - [x] 20.8 Docs
     - Details: the rehearsal README, the runbook's rehearsal and upgrade steps, and a committed results summary.
     - _Requirements: 19.8, 23.9_
 
