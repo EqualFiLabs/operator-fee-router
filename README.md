@@ -150,4 +150,7 @@ The full pinned 5,555-Operator lifecycle is enabled with `RUN_FULL_ROUTER_FORK=t
 `ROBINHOOD_MAINNET`. Without the RPC, fork tests report as skipped rather than passing silently.
 
 For receipt-backed Anvil and cast lifecycle, hostile-asset and stateful campaigns, see the
-[mainnet fork rehearsal](scripts/mainnet-rehearsal/README.md). Generated evidence remains private.
+[mainnet fork rehearsal](scripts/mainnet-rehearsal/README.md) for V1 and the
+[Router Diamond fork rehearsal](scripts/diamond-rehearsal/README.md), which also provides the upgrade check run before
+every cut. Generated evidence remains private; the Router Diamond's results are summarized in
+[docs/fork-rehearsal-results.md](docs/fork-rehearsal-results.md).

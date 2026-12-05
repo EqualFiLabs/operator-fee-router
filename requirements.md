@@ -68,6 +68,8 @@ rewards to the remaining registered Operators.
 - **Asset Manager:** the Authority, or an account the Authority designates for fast reward-asset registration and
   enablement.
 - **Finalization:** permanently disabling Diamond cuts.
+- **Rehearsal Fork:** a local Anvil fork of Robinhood Chain at a recorded block, started and owned by one rehearsal
+  run. Nothing it does reaches the chain.
 
 ## Requirements
 
@@ -398,8 +400,8 @@ be proven to match the source.
    Router Diamond is unfinalized, every installed facet's runtime code equals a distinct release facet, every release
    facet is installed, the loupe routes exactly each facet's release selectors to it, the dependencies match the final
    deployment record and the Router Diamond holds both the Consumer and Distributor Roles.
-8. Before any cut executes, it SHALL be rehearsed on a mainnet fork, including an Operator transfer, a registration
-   and a claim after the cut. A cut that breaks the transfer callback would make every Operator transfer revert.
+8. Before any cut executes, it SHALL pass the upgrade check of Requirement 23.10 on a fork of the current block. A cut
+   that breaks the transfer callback would make every Operator transfer revert.
 
 ### Requirement 20: Genesis Fee Distribution
 
@@ -466,6 +468,54 @@ reviewed sequence, so that no transfer, fee or recovery is lost between them.
    its pending recovery SHALL move to the Router Diamond.
 4. THE Fee Receiver activates each distributor only once, so a Router Diamond that loses the Distributor Role SHALL
    NOT expect to regain it.
+
+### Requirement 23: Adversarial Fork Rehearsal
+
+**User Story:** As a reviewer, I want the release deployed with the real tooling and attacked with mined transactions
+on a fork of Robinhood Chain, so that the evidence shows how the router, the deployment tooling and the deployed
+Genesis contracts behave together under hostile use.
+
+#### Acceptance Criteria
+
+1. THE rehearsal SHALL write only to a Rehearsal Fork it started, after checking on every write that the endpoint is
+   numeric loopback HTTP, the client is Anvil, the chain ID is 4663, the fork block's hash is the recorded one and the
+   run's ownership marker is present. It SHALL never print or record an RPC value.
+2. THE rehearsal SHALL deploy the Router Diamond with the release deployment script and write the final deployment
+   record with the finalizer, both pointed at the Rehearsal Fork, and SHALL require every deployed contract's runtime
+   code to equal the metadata-checked release build. It SHALL write nothing into the repository's deployment records.
+3. THE rehearsal SHALL run the Genesis Handoff as the deployment runbook's five calls, and SHALL send every Authority
+   action through the deployed router timelock with its 24-hour delay. It SHALL impersonate only the Genesis Owner,
+   Operator owners and accounts it creates, and SHALL never replace the code or storage of a deployed contract.
+4. EVERY expected failure SHALL be mined as a reverted transaction whose root call returns the expected error, and
+   the router's books, balances and Total Weight SHALL be unchanged by it. A failure that only a deployed Genesis
+   contract could cause SHALL be checked with a recorded call, because those contracts never send rehearsal
+   transactions.
+5. THE rehearsal SHALL attack at least:
+   - registration by a non-owner, by the Operator Vault, before maturity and twice, and oversized and duplicate
+     batches;
+   - a purchase or activation timed just before a deposit or a fee collection, and re-registration of a bought Stale
+     Registration;
+   - sales, round trips, returns to the Operator Vault and a real credit default;
+   - fee-on-transfer, false-returning, blocking and reentrant reward tokens;
+   - donations, surplus recovery, claim-only assets and expiry;
+   - every role function called by a stranger;
+   - the Consumer and Distributor Roles moving away from the Router Diamond;
+   - cuts that remove a required selector, install the Diamond as a facet, come from anyone but the Authority, execute
+     before the timelock delay or follow Finalization.
+6. AFTER every successful state change, the rehearsal SHALL check, for every Reward Asset, that the router's balance
+   covers its liability and that added rewards equal claimed plus liability plus expired; that Total Weight equals the
+   sum of all 5,555 Operators' Weights; and that no Operator's pending rewards, summed with Held Forfeiture, exceed the
+   liability. Every fee collection SHALL split exactly by the Operator Share.
+7. A seeded sequence of at least 160 steps SHALL keep its state between steps and check the same invariants after each
+   one. A shorter run SHALL be reported as diagnostic.
+8. THE rehearsal SHALL record, for every selector the loupe reports, the successful transactions, committed nested
+   calls and recorded reads that exercised it. Installation SHALL NOT count as coverage, and every selector SHALL be
+   exercised.
+9. THE evidence SHALL be kept in an ignored, owner-only directory per run and SHALL be checkable offline without a
+   fork. A run from uncommitted source SHALL be reported as diagnostic. Only a summary SHALL be committed.
+10. THE rehearsal SHALL provide an upgrade check that takes a proposed cut, executes it through the router timelock on a
+    Rehearsal Fork, and then requires an Operator transfer, a registration, a deposit, a fee collection and a claim to
+    succeed through the upgraded router. A cut that makes Operator transfers revert SHALL fail the check.
 
 ## Non-Goals
 
