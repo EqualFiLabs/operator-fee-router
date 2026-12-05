@@ -40,8 +40,18 @@ forge test --match-contract RouterGenesisHandoffForkTest -vv
 
 The fork tests deploy through the real script at a pinned block and run the whole Genesis Handoff against the deployed
 contracts: role acceptance, launch-reward finalization, sales and returns to the vault, activations, fees from real
-swaps and a credit default with recovery. Before broadcasting, also run the same deployment and handoff on a fork of the
-current block.
+swaps and a credit default with recovery.
+
+Then run the adversarial fork rehearsal from the clean release commit, on a fork of the current block:
+
+```bash
+scripts/diamond-rehearsal/run-all.sh
+python3 scripts/diamond-rehearsal/verify.py <run directory>
+```
+
+It deploys with this step's script and step 5's finalizer, runs step 8's handoff and attacks the result with mined
+transactions; see [`scripts/diamond-rehearsal/README.md`](../scripts/diamond-rehearsal/README.md). The run must report
+`complete` and the offline check must pass. Stop its fork afterwards with `rehearse.py stop <run directory>`.
 
 ## 4. Simulate, then broadcast
 
@@ -122,10 +132,18 @@ Until the first Operators mature, 6 hours after step 5, every pool fee goes to t
 
 ## 10. Upgrades
 
-Every cut goes through the 24-hour timelock. Before it executes, apply it on a fork of the current block and run an
-Operator transfer, a registration and a claim through the upgraded router. The activation registry calls the router on
-every Operator transfer without a gas cap, so a cut that breaks `onGenesisTransition` would make every Operator
-transfer revert.
+Every cut goes through the 24-hour timelock. Describe the cut in a JSON file and run the upgrade check from the
+checkout of the upgrade's release:
+
+```bash
+python3 -I scripts/diamond-rehearsal/rehearse.py upgrade cut.json --manifest deployments/4663/operator-fee-router-diamond.json
+```
+
+It executes the cut through the timelock on a fork of the current block, then requires an Operator transfer, a
+registration, a deposit, a fee collection and a claim to succeed through the upgraded router. Schedule the cut only if
+it exits 0, and run it again before executing, because the chain moves during the delay. The activation registry calls
+the router on every Operator transfer without a gas cap, so a cut that breaks `onGenesisTransition` would make every
+Operator transfer revert; the check fails such a cut at its first step.
 
 ## 11. Finalize
 
