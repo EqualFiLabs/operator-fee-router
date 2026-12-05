@@ -760,6 +760,98 @@ New tests go in `test/diamond/`. V1 tests stay as they are.
 | `fork/RouterGenesisHandoffFork.t.sol` | Env-gated fork of chain 4663 at a pinned block. Deploys through the real script and runs the Genesis Handoff against the deployed collection, registry, vault, Fee Receiver, Launch Distributor and canonical pool: sales, round trips and returns to the vault, activation upgrades, fee splits from real swaps, a real credit default and recovery, pending recovery migrating in under the live Fee Receiver's lock and out to a successor, a handoff away while an Operator is registered, transfer gas, and role-function caller checks. (18, 19.5, 20, 21, 22) |
 | `Deployment.t.sol` + `scripts/check-metadata.sh` | The deploy script's selector set matches the facets, and it records the dependencies, Treasury and share. Every release artifact carries the CBOR/IPFS trailer. (19) |
 | `test/test_diamond_manifest.py` | The finalizer's constructor and initializer encoding matches the ABI; it rejects a mismatched creation input, initializer, dependency, Treasury, share, facet record or runtime code, and a missing metadata hash, and it writes the final manifest before the Genesis Handoff. The pre-finalize check accepts the release build, including a reviewed facet copy and changed governance settings, and rejects an extra, missing, duplicated or altered facet, a dropped or misrouted selector, a different Diamond, a finalized router, changed dependencies and a missing Genesis role. (19.6, 19.7) |
+| `scripts/diamond-rehearsal/` | The adversarial fork rehearsal and the upgrade check, described below. Its unit tests run in CI without a fork. (19.8, 23) |
+
+### Adversarial fork rehearsal
+
+The rehearsal deploys the release onto a Rehearsal Fork with the real deployment tooling, runs the Genesis Handoff,
+and then attacks the router with mined transactions. It follows the Statics Phase 1 rehearsal's evidence model and
+reuses the V1 rehearsal's write guards. Python orchestrates and `cast` sends every transaction.
+
+| File | Role |
+|---|---|
+| `rehearse.py` | Command line (`run`, `upgrade`, `stop`) and runtime: upstream preflight, source export and build, the detached fork supervisor, write guards, evidence recording, timelock and Genesis Owner helpers, and the invariant audit. |
+| `scenarios.py` | The scenario phases, in order. |
+| `upgrade.py` | Reads a proposed cut, executes it through the timelock and runs the post-cut check. Shared by the `upgrade` command and the upgrade scenario. |
+| `verify.py` | Checks a run's retained evidence offline. |
+| `test_*.py` | Unit tests for the guards, the cut reader and the offline checker. |
+| `test/rehearsal/DiamondRehearsal.sol` | Read-only probe, and fixtures that never touch the release: a stand-in consumer, a successor distributor, an extra facet and a facet whose transfer callback reverts. The V1 rehearsal's hostile tokens are reused. |
+
+**Run.**
+
+```mermaid
+flowchart TD
+    A[Upstream preflight: chain ID, anchor block and hash, code at every binding, executable state] --> B
+    B[Export tracked source into the run directory, build, metadata check] --> C
+    C[Start owned Anvil fork, set ownership marker, create actors] --> D
+    D[Deploy with the release script; finalizer writes the final record; tampered candidate rejected] --> E
+    E[Before the handoff: everything that needs a role fails] --> F
+    F[Genesis Handoff, five calls; register STATICS and WETH; pre-finalize check passes] --> G
+    G[Main line: registration, transfers, pool fees, credit default, hostile tokens, seeded sequence] --> H
+    H[Isolated from a snapshot: capacity, consumer away, distributor away, cuts and upgrade check, authority and finalize] --> I
+    I[Selector coverage, summary, offline verification]
+```
+
+- **Source.** The run copies the working tree's tracked files into its own directory, links the submodules, and builds
+  and deploys from there. The deployment script's candidate, the finalizer's record and Forge's broadcast logs land in
+  that copy, never in the repository. The run records the commit, the dirty state and a hash of the exported tree; a
+  run from uncommitted source is diagnostic.
+- **Writes.** Every write first checks the endpoint, Anvil's identity, chain ID 4663, the anchor block's hash and the
+  run's ownership marker (Req 23.1). The deployment script and the finalizer get the fork's endpoint only; the
+  upstream endpoint is removed from their environment.
+- **Senders.** Actors are fresh addresses derived from a per-run secret, checked to have no code at the anchor. The
+  Genesis Safe is impersonated for the Genesis Owner and timelock proposer roles. Operator owners are impersonated to
+  sell, register and claim. Deployed Genesis contracts never send: a check that needs one as the caller, such as the
+  vault trying to register, is a recorded `eth_call`. No deployed contract's code or storage is replaced, so value
+  comes from real swaps on the canonical pool and a real credit default.
+- **Governance.** Authority calls are scheduled on the deployed router timelock by the Safe, executed after the
+  24-hour delay, and an early execution is mined to show it fails.
+- **Isolation.** Scenarios that cannot be undone on chain (the distributor moving away, Finalization, renouncing
+  authority, 64 assets) run from an Anvil snapshot, which is restored afterwards. Their transactions stay in the
+  evidence, labeled with the branch they ran on.
+- **Failures.** An expected failure is sent with a fixed gas limit so it is mined. Its receipt must have status 0, its
+  root call must return the expected error selector, and a snapshot of the books, balances and Total Weight taken
+  before must equal one taken after (Req 23.4).
+- **Audit.** After each successful state change the probe scans all 5,555 Operators in a few calls and the runner
+  checks Req 23.6 for every registered asset. Fee collections are checked against the Treasury's and the router's
+  deltas.
+- **Coverage.** Every selector the loupe reports is joined to successful transactions, committed nested calls and
+  recorded reads. A call under a reverted frame does not count (Req 23.8).
+- **Evidence.** Each transaction's receipt, transaction and call trace, every check, read and Anvil control call, the
+  deployment records, gas observations and the summary go to an owner-only directory under the ignored
+  `.rehearsal-results/`. `verify.py` checks it offline (Req 23.9).
+
+**Upgrade check (Req 19.8, 23.10).** `rehearse.py upgrade CUT_JSON` reads a proposed cut:
+
+```json
+{
+  "cuts": [{"artifact": "OperatorFacet", "action": "replace", "selectors": "artifact"}],
+  "init": null,
+  "calldata": "0x"
+}
+```
+
+A facet is named by `artifact` (deployed on the fork from the build) or `address` (already on chain). `selectors` is a
+list or `"artifact"` for all of the artifact's selectors. Without `--manifest`, the check first deploys and hands off
+a fresh router, as for the full run; with it, the check uses the Diamond in that final record. It then schedules the
+cut on the timelock, executes it after the delay and runs the post-cut check:
+
+1. an Operator owner transfers an Operator to a fresh account;
+2. after the Maturity Delay, the new owner registers it;
+3. a Contributor deposits WETH;
+4. swaps on the canonical pool, then a fee collection;
+5. the new owner claims a nonzero amount;
+6. the invariant audit.
+
+Each step must be mined with status 1. A cut whose step fails is reported as failing, with the failing step. The
+upgrade scenario runs this check on a reviewed copy of a facet, where it passes, and on a cut that makes the transfer
+callback revert, where it must fail at the first step.
+
+**What the rehearsal does not prove.** It is finite evidence at one block. Impersonation does not check Safe
+signatures, signing hardware, key custody or transaction ordering on the live chain. The Launch Distributor holds no
+pending recovery at current blocks, and the rehearsal never writes a deployed contract's storage, so migrating pending
+recovery into the router is covered only by the Foundry fork test, which seeds it. Foundry unit, fuzz, invariant and
+formal results are separate evidence.
 
 Formal verification:
 
