@@ -37,9 +37,19 @@ contract TestnetRouterAdminTest is Test {
         target = new RouterAdminTarget();
     }
 
-    function test_ReproducesPinnedRuntimeHash() public {
+    function test_ReproducesPinnedExecutableWithHistoricalTrailer() public {
         TestnetRouterAdmin pinned = new TestnetRouterAdmin(PINNED_OWNER);
-        assertEq(address(pinned).codehash, PINNED_RUNTIME_HASH);
+        bytes memory runtime = address(pinned).code;
+        uint256 size = runtime.length;
+        uint256 metadataSize = uint256(uint8(runtime[size - 2])) << 8 | uint8(runtime[size - 1]);
+        assertGt(metadataSize, 10, "new build must retain IPFS metadata");
+        assertLt(metadataSize + 2, size);
+        // The historical 0.8.38 deployment used the compiler-only CBOR trailer.
+        // Reconstruct its hash in memory while retaining metadata in the new deployment artifact.
+        assembly ("memory-safe") {
+            mstore(runtime, sub(size, add(metadataSize, 2)))
+        }
+        assertEq(keccak256(bytes.concat(runtime, hex"a164736f6c6343000826000a")), PINNED_RUNTIME_HASH);
     }
 
     function test_BindsOneRouterAndForwardsOnlyForOwner() public {

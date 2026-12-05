@@ -20,7 +20,6 @@ contract OperatorFeeRouter is ReentrancyGuard {
     uint256 public constant FIRST_OPERATOR_ID = 1;
     uint256 public constant LAST_OPERATOR_ID = FIRST_OPERATOR_ID + COLLECTION_SIZE - 1;
     uint256 public constant MAX_BOOTSTRAP_BATCH = 100;
-    uint256 public constant MAX_REWARD_ASSETS = 64;
     uint8 public constant MAX_REWARD_ASSET_DECIMALS = 18;
     /// @dev Per-asset base-unit bound that leaves more than 1e25 maximum-sized index increments of uint256 headroom.
     uint256 public constant MAX_OUTSTANDING_REWARD_UNITS = type(uint96).max;
@@ -31,7 +30,8 @@ contract OperatorFeeRouter is ReentrancyGuard {
     enum SyncKind {
         Noop,
         Activation,
-        Transfer
+        Transfer,
+        Enrollment
     }
 
     struct OperatorState {
@@ -85,6 +85,7 @@ contract OperatorFeeRouter is ReentrancyGuard {
     event RewardAssetRegistered(address indexed asset);
     event RewardAssetEnabled(address indexed asset, bool enabled);
     event RewardAssetDeregistered(address indexed asset, uint256 expiredAmount);
+    event RewardIndexCapacityReached(uint256 indexed operatorId, address indexed asset);
     event RewardsAdded(
         address indexed contributor,
         address indexed asset,
@@ -235,6 +236,7 @@ contract OperatorFeeRouter is ReentrancyGuard {
     }
 
     function bootstrapOperators(uint256 maxCount) external returns (uint256 initializedCount, uint256 nextId) {
+        _requireOperational();
         if (bootstrapFinalized) revert BootstrapAlreadyFinalized();
         if (maxCount == 0 || maxCount > MAX_BOOTSTRAP_BATCH) revert InvalidBootstrapCount(maxCount);
 
@@ -246,12 +248,7 @@ contract OperatorFeeRouter is ReentrancyGuard {
         // Reward ingress is blocked until bootstrap is finalized, so asset checkpoints remain
         // at their default zero value even when assets are registered before or during bootstrap.
         for (uint256 operatorId = cursor; operatorId < exclusiveEnd; ++operatorId) {
-            (address owner, uint16 multiplierBps) = _readCanonical(operatorId);
-            uint16 weight = owner == operatorVault ? 0 : multiplierBps;
-            operatorState[operatorId] = OperatorState(owner, multiplierBps, weight, true);
-            totalEffectiveWeight += weight;
-
-            emit OperatorInitialized(operatorId, owner, multiplierBps, weight, totalEffectiveWeight);
+            _bootstrapOperator(operatorId);
         }
 
         initializedCount = exclusiveEnd - cursor;
@@ -260,18 +257,23 @@ contract OperatorFeeRouter is ReentrancyGuard {
     }
 
     function finalizeBootstrap() external {
+        _requireOperational();
         if (bootstrapFinalized) revert BootstrapAlreadyFinalized();
         if (nextOperatorId != LAST_OPERATOR_ID + 1) revert BootstrapIncomplete(nextOperatorId);
         bootstrapFinalized = true;
         emit BootstrapFinalized(totalEffectiveWeight);
     }
 
-    function registerRewardAsset(address asset) external onlyAssetManager {
+    function MAX_REWARD_ASSETS() public pure virtual returns (uint256) {
+        return 64;
+    }
+
+    function registerRewardAsset(address asset) public virtual onlyAssetManager {
         if (isRewardAssetDeregistered[asset]) revert RewardAssetPermanentlyDeregistered(asset);
         _requireContract(asset);
         RewardBook storage book = rewardBook[asset];
         if (book.registered) revert RewardAssetAlreadyRegistered(asset);
-        if (_rewardAssets.length == MAX_REWARD_ASSETS) revert RewardAssetLimitReached();
+        if (_rewardAssets.length == MAX_REWARD_ASSETS()) revert RewardAssetLimitReached();
         uint8 decimals = IERC20Metadata(asset).decimals();
         if (decimals > MAX_REWARD_ASSET_DECIMALS) revert UnsupportedRewardAssetDecimals(asset, decimals);
 
@@ -313,6 +315,7 @@ contract OperatorFeeRouter is ReentrancyGuard {
     }
 
     function addRewards(address asset, uint256 amount) external nonReentrant {
+        _requireOperational();
         if (!bootstrapFinalized) revert BootstrapNotFinalized();
         RewardBook storage book = _registeredRewardBook(asset);
         if (!book.depositsEnabled) revert RewardAssetDisabled(asset);
@@ -331,6 +334,7 @@ contract OperatorFeeRouter is ReentrancyGuard {
         uint256 senderAfter = token.balanceOf(msg.sender);
         uint256 balanceAfter = token.balanceOf(address(this));
         _requireExactTransfer(asset, amount, senderBefore, senderAfter, balanceBefore, balanceAfter);
+        _requireOperational();
 
         _increaseIndex(book, amount, 0, denominator);
         book.totalAdded += amount;
@@ -339,6 +343,7 @@ contract OperatorFeeRouter is ReentrancyGuard {
     }
 
     function syncOperator(uint256 operatorId) external nonReentrant returns (SyncKind kind) {
+        _requireOperational();
         _requireInitialized(operatorId);
         kind = _syncOperator(operatorId);
     }
@@ -348,7 +353,9 @@ contract OperatorFeeRouter is ReentrancyGuard {
         nonReentrant
         returns (uint256 amount, uint256 remainderRay)
     {
+        _requireOperational();
         OperatorState storage state = _requireInitialized(operatorId);
+        _validateForfeitureSnapshot(operatorId, state);
         RewardBook storage book = _registeredRewardBook(asset);
         PendingForfeiture storage pending = pendingForfeiture[operatorId][asset];
         amount = pending.amount;
@@ -372,6 +379,7 @@ contract OperatorFeeRouter is ReentrancyGuard {
         nonReentrant
         returns (uint256 amount)
     {
+        _requireOperational();
         _validateReceiver(receiver);
         RewardBook storage book = _registeredRewardBook(asset);
         OperatorState storage state = _requireInitialized(operatorId);
@@ -409,11 +417,11 @@ contract OperatorFeeRouter is ReentrancyGuard {
     }
 
     function pendingOperatorRewards(uint256 operatorId, address asset) external view returns (uint256 amount) {
+        _requireOperational();
         OperatorState storage state = _requireInitialized(operatorId);
         RewardBook storage book = _registeredRewardBook(asset);
 
-        (address currentOwner, uint16 currentMultiplierBps) = _readCanonical(operatorId);
-        if (currentOwner != state.syncedOwner || currentMultiplierBps < state.syncedMultiplierBps) return 0;
+        if (!_canPreviewOperator(operatorId, state)) return 0;
 
         OperatorAssetState storage assetState = operatorAssetState[operatorId][asset];
         amount = assetState.accrued;
@@ -459,7 +467,27 @@ contract OperatorFeeRouter is ReentrancyGuard {
         return balance > liability ? balance - liability : 0;
     }
 
-    function _syncOperator(uint256 operatorId) internal returns (SyncKind kind) {
+    function _requireOperational() internal view virtual {}
+
+    function _validateForfeitureSnapshot(uint256, OperatorState storage) internal view virtual {}
+
+    function _canPreviewOperator(uint256 operatorId, OperatorState storage state) internal view virtual returns (bool) {
+        (address owner, uint16 multiplier) = _readCanonical(operatorId);
+        return owner == state.syncedOwner && multiplier >= state.syncedMultiplierBps;
+    }
+
+    function _bootstrapOperator(uint256 operatorId) internal virtual {
+        (address owner, uint16 multiplier) = _readCanonical(operatorId);
+        _initializeOperator(operatorId, owner, multiplier, owner == operatorVault ? 0 : multiplier);
+    }
+
+    function _initializeOperator(uint256 operatorId, address owner, uint16 multiplier, uint16 weight) internal {
+        operatorState[operatorId] = OperatorState(owner, multiplier, weight, true);
+        totalEffectiveWeight += weight;
+        emit OperatorInitialized(operatorId, owner, multiplier, weight, totalEffectiveWeight);
+    }
+
+    function _syncOperator(uint256 operatorId) internal virtual returns (SyncKind kind) {
         OperatorState storage state = operatorState[operatorId];
         (address currentOwner, uint16 currentMultiplierBps) = _readCanonical(operatorId);
         address previousOwner = state.syncedOwner;
@@ -523,11 +551,13 @@ contract OperatorFeeRouter is ReentrancyGuard {
 
                 if (denominator == 0) {
                     _queueForfeiture(operatorId, asset, forfeited, forfeitedRemainderRay);
-                } else {
-                    _increaseIndex(book, forfeited, forfeitedRemainderRay, denominator);
+                } else if (_tryRedistribute(book, forfeited, forfeitedRemainderRay, denominator)) {
                     emit ForfeitedRewardsRedistributed(
                         operatorId, asset, forfeited, forfeitedRemainderRay, denominator, book.indexRay
                     );
+                } else {
+                    _queueForfeiture(operatorId, asset, forfeited, forfeitedRemainderRay);
+                    emit RewardIndexCapacityReached(operatorId, asset);
                 }
             }
 
@@ -582,6 +612,18 @@ contract OperatorFeeRouter is ReentrancyGuard {
             LibIndexMath.indexDelta(amount, scaledRemainderRay, denominator, book.indexRemainder);
         book.indexRay += delta;
         book.indexRemainder = remainder;
+    }
+
+    function _tryRedistribute(RewardBook storage book, uint256 amount, uint256 remainderRay, uint256 denominator)
+        private
+        returns (bool)
+    {
+        (uint256 delta, uint256 remainder) =
+            LibIndexMath.indexDelta(amount, remainderRay, denominator, book.indexRemainder);
+        if (delta > type(uint256).max - book.indexRay) return false;
+        book.indexRay += delta;
+        book.indexRemainder = remainder;
+        return true;
     }
 
     function _recordForfeiture(RewardBook storage book, uint256 amount, uint256 remainderRay) internal {

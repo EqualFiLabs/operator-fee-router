@@ -1,5 +1,7 @@
 # Operator Fee Router
 
+[Router V2 operation and handoff](docs/router-v2.md) describes the Diamond-bound deployment and reward enrollment.
+
 Standalone, multiplier-weighted ERC-20 reward routing for Statics Operator NFTs.
 
 The router is intentionally independent from the Statics Diamond. It reads current ownership and activation state from
